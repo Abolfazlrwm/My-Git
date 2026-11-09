@@ -4,6 +4,8 @@
 
 MyGit is a lightweight, terminal-based version control system implemented in **Modern C++**. This project demonstrates clean architecture, SOLID principles, and low-level file manipulation without relying on external libraries.
 
+<p align="center"><img src="assets/terminal-demo.png" alt="mygit terminal demo" width="88%"></p>
+
 
 
 ## 🚀 Overview
