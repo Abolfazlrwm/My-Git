@@ -1,5 +1,7 @@
 # MyGit - Minimalist Version Control System (v1.0)
 
+[![CI](https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/My-Git/ci.yml?branch=main&label=CI&labelColor=1a1b26)](https://github.com/Abolfazlrwm/My-Git/actions) [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&logo=cplusplus&labelColor=1a1b26)](https://en.cppreference.com) [![License: MIT](https://img.shields.io/badge/License-MIT-3fb950?style=flat&labelColor=1a1b26)](LICENSE)
+
 MyGit is a lightweight, terminal-based version control system implemented in **Modern C++**. This project demonstrates clean architecture, SOLID principles, and low-level file manipulation without relying on external libraries.
 
 
