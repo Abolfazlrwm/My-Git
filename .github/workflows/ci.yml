@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Build
-        run: g++ -std=c++11 -Wall -Wextra src/*.cpp -I include -o mygit
+        run: g++ -std=c++17 -Wall -Wextra src/*.cpp -I include -o mygit
 
       - name: Smoke test
         run: ./mygit help
