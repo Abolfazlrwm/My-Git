@@ -3,8 +3,16 @@
 #include <fstream>
 #include <sstream>
 #include <ctime>
+#include <cstdint>
 #include <sys/stat.h>
 #include <algorithm>
+
+#ifdef _WIN32
+#include <direct.h>
+#define MYGIT_MKDIR(p) _mkdir((p).c_str())
+#else
+#define MYGIT_MKDIR(p) mkdir((p).c_str(), 0755)
+#endif
 
 using namespace std;
 
@@ -16,10 +24,11 @@ bool MyGit::directory_exists(const string &path)
     return stat(path.c_str(), &info) == 0 && (info.st_mode & S_IFDIR);
 }
 
+// direct mkdir() call instead of shelling out, so we don't leave a stray
+// "nul" file behind on Linux (that redirect was a Windows-only habit)
 void MyGit::create_dir(const string &path)
 {
-    string command = "mkdir " + path + " > nul 2>&1";
-    system(command.c_str());
+    MYGIT_MKDIR(path);
 }
 
 void MyGit::init()
@@ -29,6 +38,8 @@ void MyGit::init()
         cout << "Error: Repository already exists." << endl;
         return;
     }
+    // mkdir() does not create parents, so the root must come first
+    create_dir(root_dir);
     create_dir(objects_dir);
     create_dir(commits_dir);
     write_file(head_file, "");
@@ -119,11 +130,19 @@ void MyGit::checkout(const string &hash)
 }
 
 
+// FNV-1a (64-bit). std::hash was wrong here: it is implementation
+// defined, so object names were not stable across machines or even
+// across two runs of the same binary. FNV-1a is trivial and fixed.
 string MyGit::hash_content(const string &content)
 {
-    size_t h = hash<string>{}(content);
+    uint64_t hash = 14695981039346656037ULL;
+    for (const char &ch : content)
+    {
+        hash ^= static_cast<unsigned char>(ch);
+        hash *= 1099511628211ULL;
+    }
     stringstream ss;
-    ss << hex << h;
+    ss << hex << hash;
     return ss.str();
 }
 
