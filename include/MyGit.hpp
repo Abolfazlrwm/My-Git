@@ -20,6 +20,8 @@ class MyGit
 public:
     MyGit();
 
+    bool repo_exists();
+
     void init();
     void add(const std::string &filename);
     void commit(const std::string &message);
@@ -35,6 +37,7 @@ private:
     const std::string index_file = ".mygit/index";
 
     bool directory_exists(const std::string &path);
+    bool file_exists(const std::string &path);
     void create_dir(const std::string &path);
     std::string hash_content(const std::string &content);
     std::string get_current_time();
