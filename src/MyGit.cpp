@@ -5,6 +5,7 @@
 #include <ctime>
 #include <cstdint>
 #include <sys/stat.h>
+#include <filesystem>
 #include <algorithm>
 
 #ifdef _WIN32
@@ -132,7 +133,7 @@ void MyGit::commit(const string &message)
          << ", " << total_bytes << " bytes" << endl;
 }
 
-void MyGit::log()
+void MyGit::log(bool oneline)
 {
     if (!repo_exists())
     {
@@ -147,15 +148,23 @@ void MyGit::log()
         return;
     }
 
-    while (!current.empty() && current != "\n")
+    while (!current.empty())
     {
         Commit c = load_commit_object(current);
         if (c.id.empty())
             break;
-        cout << "Commit:  " << c.id << endl;
-        cout << "Date:    " << c.timestamp << endl;
-        cout << "Message: " << c.message << endl;
-        cout << "-----------------------------------" << endl;
+
+        if (oneline)
+        {
+            cout << "* " << c.id.substr(0, 7) << " " << c.message << endl;
+        }
+        else
+        {
+            cout << "Commit:  " << c.id << endl;
+            cout << "Date:    " << c.timestamp << endl;
+            cout << "Message: " << c.message << endl;
+            cout << "-----------------------------------" << endl;
+        }
         current = c.parent_id;
     }
 }
@@ -168,21 +177,55 @@ void MyGit::checkout(const string &hash)
         return;
     }
 
-    Commit c = load_commit_object(hash);
-    if (c.id.empty())
+    // log prints 7-char hashes, so checkout should accept prefixes too
+    string resolved = resolve_commit(hash);
+    if (resolved.empty())
     {
         cerr << "Error: Commit " << hash << " not found." << endl;
         return;
     }
+
+    Commit c = load_commit_object(resolved);
+
+    // files tracked now but absent from the target snapshot get removed,
+    // otherwise checkout would leave stale leftovers behind
+    Commit head = load_commit_object(get_head_commit_hash());
+    for (auto const &item : head.files)
+        if (!c.files.count(item.first))
+            remove(item.first.c_str());
 
     for (auto const &item : c.files)
     {
         string content = read_file(objects_dir + "/" + item.second);
         write_file(item.first, content);
     }
-    update_head(hash);
+    update_head(resolved);
     save_index(c.files);
-    cout << "Checked out to: " << hash.substr(0, 7) << endl;
+    cout << "HEAD is now at " << resolved.substr(0, 7)
+         << " (" << c.files.size() << " file"
+         << (c.files.size() == 1 ? "" : "s") << " restored)" << endl;
+}
+
+// exact match first, then a unique prefix match against commit ids
+string MyGit::resolve_commit(const string &prefix)
+{
+    if (file_exists(commits_dir + "/" + prefix))
+        return prefix;
+
+    namespace fs = std::filesystem;
+    error_code ec;
+    string match;
+    for (const auto &entry : fs::directory_iterator(commits_dir, ec))
+    {
+        string name = entry.path().filename().string();
+        if (name.rfind(prefix, 0) == 0)
+        {
+            if (!match.empty())
+                return ""; // ambiguous prefix
+            match = name;
+        }
+    }
+    return match;
 }
 
 
