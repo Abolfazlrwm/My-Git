@@ -25,7 +25,7 @@ public:
     void init();
     void add(const std::string &filename);
     void commit(const std::string &message);
-    void log();
+    void log(bool oneline = false);
     void checkout(const std::string &commit_hash);
     void status();
 
@@ -50,6 +50,7 @@ private:
     Commit load_commit_object(const std::string &hash);
     std::string get_head_commit_hash();
     void update_head(const std::string &commit_hash);
+    std::string resolve_commit(const std::string &prefix);
 };
 
 #endif
