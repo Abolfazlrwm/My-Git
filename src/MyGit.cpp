@@ -96,19 +96,40 @@ void MyGit::commit(const string &message)
         return;
     }
 
+    Commit head = load_commit_object(get_head_commit_hash());
+    if (!head.id.empty() && index == head.files)
+    {
+        cout << "Nothing to commit (staging area matches last commit)." << endl;
+        return;
+    }
+
     Commit c;
-    c.parent_id = get_head_commit_hash();
+    c.parent_id = head.id;
     c.message = message;
     c.timestamp = get_current_time();
     c.files = index;
 
+    // the id covers the parent, the message, the time and the exact
+    // content being committed, so identical snapshots collapse to one id
     stringstream ss;
     ss << c.parent_id << c.message << c.timestamp;
+    for (auto const &item : c.files)
+        ss << item.first << item.second;
     c.id = hash_content(ss.str());
+
+    // sum up the byte size of every object going into this snapshot
+    size_t total_bytes = 0;
+    for (auto const &item : c.files)
+        total_bytes += read_file(objects_dir + "/" + item.second).size();
 
     save_commit_object(c);
     update_head(c.id);
-    cout << "[" << c.id.substr(0, 7) << "] " << message << endl;
+    save_index(c.files); // staging area now matches HEAD, like git
+
+    cout << "[master " << c.id.substr(0, 7) << "] " << c.message
+         << " - " << c.files.size() << " file"
+         << (c.files.size() == 1 ? "" : "s")
+         << ", " << total_bytes << " bytes" << endl;
 }
 
 void MyGit::log()
