@@ -6,6 +6,10 @@ mygit
 obj/
 bin/
 
+# mygit's own sandbox data (never commit a repo into itself)
+.mygit/
+nul
+
 # Editors / OS
 .vscode/
 .idea/
