@@ -1,6 +1,8 @@
 #include "MyGit.hpp"
 #include "SHA256.hpp"
 #include "Diff.hpp"
+#include "version.hpp"
+#include <iomanip>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -211,6 +213,9 @@ void MyGit::checkout(const string &hash)
 // exact match first, then a unique prefix match against commit ids
 string MyGit::resolve_commit(const string &prefix)
 {
+    if (prefix == "HEAD")
+        return get_head_commit_hash();
+
     if (file_exists(commits_dir + "/" + prefix))
         return prefix;
 
@@ -440,4 +445,49 @@ void MyGit::diff(bool staged)
 
         cout << diffing::unified(old_text, new_text);
     }
+}
+
+void MyGit::show(const string &hash)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    string resolved = resolve_commit(hash);
+    if (resolved.empty())
+    {
+        cerr << "Error: Commit " << hash << " not found." << endl;
+        return;
+    }
+
+    Commit c = load_commit_object(resolved);
+    cout << "commit " << c.id << endl;
+    if (!c.parent_id.empty())
+        cout << "parent " << c.parent_id << endl;
+    cout << "Date:    " << c.timestamp << endl;
+    cout << "Message: " << c.message << endl;
+    cout << "Files:" << endl;
+    for (auto const &item : c.files)
+        cout << "  " << left << setw(28) << item.first
+             << read_file(objects_dir + "/" + item.second).size() << " bytes" << endl;
+}
+
+void MyGit::remove_staged(const string &filename)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    auto index = load_index();
+    if (index.erase(filename) == 0)
+    {
+        cerr << "error: '" << filename << "' is not staged." << endl;
+        return;
+    }
+    save_index(index);
+    cout << "Unstaged '" << filename << "'" << endl;
 }
