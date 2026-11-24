@@ -1,9 +1,11 @@
 #include "MyGit.hpp"
 #include "SHA256.hpp"
+#include "Diff.hpp"
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <ctime>
+#include <set>
 #include <sys/stat.h>
 #include <filesystem>
 #include <algorithm>
@@ -373,5 +375,69 @@ void MyGit::status()
             }
             cout << "  modified: " << item.first << endl;
         }
+    }
+}
+
+void MyGit::diff(bool staged)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    auto index = load_index();
+    Commit head = load_commit_object(get_head_commit_hash());
+
+    // which snapshots are being compared:
+    //   unstaged  -> index vs the working tree
+    //   staged    -> last commit vs the index
+    map<string, string> base, target;
+    if (staged)
+    {
+        for (auto const &item : head.files)
+            base[item.first] = read_file(objects_dir + "/" + item.second);
+        for (auto const &item : index)
+            target[item.first] = read_file(objects_dir + "/" + item.second);
+    }
+    else
+    {
+        for (auto const &item : index)
+        {
+            base[item.first] = read_file(objects_dir + "/" + item.second);
+            if (file_exists(item.first))
+                target[item.first] = read_file(item.first);
+            // absent from target means deleted on disk
+        }
+    }
+
+    set<string> paths;
+    for (auto const &item : base)
+        paths.insert(item.first);
+    for (auto const &item : target)
+        paths.insert(item.first);
+
+    bool any = false;
+    for (const string &path : paths)
+    {
+        string old_text = base.count(path) ? base[path] : "";
+        string new_text = target.count(path) ? target[path] : "";
+        if (old_text == new_text)
+            continue;
+
+        if (any)
+            cout << endl;
+        any = true;
+
+        bool deleted = base.count(path) && !target.count(path);
+        bool added = !base.count(path) && target.count(path);
+        cout << "diff -- " << path;
+        if (deleted)
+            cout << " (deleted)";
+        else if (added)
+            cout << " (new file)";
+        cout << endl;
+
+        cout << diffing::unified(old_text, new_text);
     }
 }

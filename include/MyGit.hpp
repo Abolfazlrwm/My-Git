@@ -28,6 +28,7 @@ public:
     void log(bool oneline = false);
     void checkout(const std::string &commit_hash);
     void status();
+    void diff(bool staged = false);
 
 private:
     const std::string root_dir = ".mygit";
