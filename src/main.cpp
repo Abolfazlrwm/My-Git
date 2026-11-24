@@ -13,6 +13,7 @@ void print_help()
     cout << "  add <file>...         stage one or more files\n";
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
+    cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
     cout << "  checkout <hash>       restore the tree of a past commit\n";
     cout << "  status                show staged and unstaged changes\n";
     cout << "  help                  show this message\n";
@@ -57,6 +58,10 @@ int main(int argc, char *argv[])
     else if (cmd == "status")
     {
         git.status();
+    }
+    else if (cmd == "diff")
+    {
+        git.diff(argc > 2 && string(argv[2]) == "--staged");
     }
     else
     {
