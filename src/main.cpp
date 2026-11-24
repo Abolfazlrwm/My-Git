@@ -1,4 +1,4 @@
-#include "../include/MyGit.hpp"
+#include "MyGit.hpp"
 #include <iostream>
 #include <string>
 
