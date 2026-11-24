@@ -1,9 +1,9 @@
 #include "MyGit.hpp"
+#include "SHA256.hpp"
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <ctime>
-#include <cstdint>
 #include <sys/stat.h>
 #include <filesystem>
 #include <algorithm>
@@ -229,20 +229,11 @@ string MyGit::resolve_commit(const string &prefix)
 }
 
 
-// FNV-1a (64-bit). std::hash was wrong here: it is implementation
-// defined, so object names were not stable across machines or even
-// across two runs of the same binary. FNV-1a is trivial and fixed.
+// object names are content hashes; the pipeline lives in SHA256.{hpp,cpp}
+// (FNV-1a from v1.1 was replaced in v1.2 - see docs/INTERNALS.md)
 string MyGit::hash_content(const string &content)
 {
-    uint64_t hash = 14695981039346656037ULL;
-    for (const char &ch : content)
-    {
-        hash ^= static_cast<unsigned char>(ch);
-        hash *= 1099511628211ULL;
-    }
-    stringstream ss;
-    ss << hex << hash;
-    return ss.str();
+    return hashing::sha256_hex(content);
 }
 
 string MyGit::get_current_time()
