@@ -1,4 +1,5 @@
 #include "MyGit.hpp"
+#include "version.hpp"
 #include <iostream>
 #include <string>
 
@@ -6,7 +7,7 @@ using namespace std;
 
 void print_help()
 {
-    cout << "MyGit v1.1.0 - a tiny version control system\n\n";
+    cout << "MyGit v" << mygit::VERSION << " - a tiny version control system\n\n";
     cout << "Usage: mygit <command> [<args>]\n\n";
     cout << "Commands:\n";
     cout << "  init                  create an empty repository (.mygit/)\n";
@@ -14,9 +15,12 @@ void print_help()
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
     cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
+    cout << "  show <hash>           inspect a single commit\n";
     cout << "  checkout <hash>       restore the tree of a past commit\n";
     cout << "  status                show staged and unstaged changes\n";
+    cout << "  rm --cached <file>... unstage files, keep them on disk\n";
     cout << "  help                  show this message\n";
+    cout << "  version               print the version\n";
 }
 
 int main(int argc, char *argv[])
@@ -33,6 +37,10 @@ int main(int argc, char *argv[])
     if (cmd == "help")
     {
         print_help();
+    }
+    else if (cmd == "version" || cmd == "--version")
+    {
+        cout << "mygit " << mygit::VERSION << endl;
     }
     else if (cmd == "init")
     {
@@ -51,6 +59,14 @@ int main(int argc, char *argv[])
     {
         git.log(argc > 2 && string(argv[2]) == "--oneline");
     }
+    else if (cmd == "diff")
+    {
+        git.diff(argc > 2 && string(argv[2]) == "--staged");
+    }
+    else if (cmd == "show" && argc > 2)
+    {
+        git.show(argv[2]);
+    }
     else if (cmd == "checkout" && argc > 2)
     {
         git.checkout(argv[2]);
@@ -59,9 +75,17 @@ int main(int argc, char *argv[])
     {
         git.status();
     }
-    else if (cmd == "diff")
+    else if (cmd == "rm")
     {
-        git.diff(argc > 2 && string(argv[2]) == "--staged");
+        if (argc > 3 && string(argv[2]) == "--cached")
+            for (int i = 3; i < argc; ++i)
+                git.remove_staged(argv[i]);
+        else
+        {
+            cerr << "refusing to touch working files; "
+                 << "use 'mygit rm --cached <file>' to unstage" << endl;
+            return 1;
+        }
     }
     else
     {

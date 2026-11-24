@@ -29,6 +29,8 @@ public:
     void checkout(const std::string &commit_hash);
     void status();
     void diff(bool staged = false);
+    void show(const std::string &commit_hash);
+    void remove_staged(const std::string &filename);
 
 private:
     const std::string root_dir = ".mygit";
