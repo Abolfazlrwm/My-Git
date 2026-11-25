@@ -7,12 +7,13 @@ on:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build
-        run: g++ -std=c++17 -Wall -Wextra -Wpedantic src/*.cpp -I include -o mygit
-
-      - name: Tests
-        run: bash scripts/test.sh ./mygit
+      - name: Build and test
+        run: make CXX=${{ matrix.compiler }} test
