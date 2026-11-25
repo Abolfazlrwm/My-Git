@@ -1,5 +1,7 @@
 #include "SHA256.hpp"
 
+#include <cstdio>
+
 namespace hashing
 {
     namespace
