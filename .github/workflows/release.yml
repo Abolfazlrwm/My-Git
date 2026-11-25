@@ -1,0 +1,27 @@
+# Builds the linux binary on tag pushes and attaches it to the GitHub
+# release. Create (or publish) the release first; CI fills in the assets.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: make
+
+      - name: Package
+        run: |
+          mkdir -p out
+          tar czf "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" mygit
+          sha256sum "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/* --clobber
