@@ -9,6 +9,9 @@ on:
 jobs:
   attach:
     runs-on: ubuntu-latest
+    permissions:
+      # gh release upload needs write access to attach assets
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
