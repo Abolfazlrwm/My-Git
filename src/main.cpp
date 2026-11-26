@@ -16,8 +16,10 @@ void print_help()
     cout << "  log [--oneline]       show commit history, newest first\n";
     cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
     cout << "  show <hash>           inspect a single commit\n";
-    cout << "  checkout <hash>       restore the tree of a past commit\n";
     cout << "  status                show staged and unstaged changes\n";
+    cout << "  branch [name]         list branches, or create one\n";
+    cout << "  checkout <name|hash>  switch to a branch, or detach at a commit\n";
+    cout << "  merge <branch>        fast-forward the current branch to another\n";
     cout << "  rm --cached <file>... unstage files, keep them on disk\n";
     cout << "  help                  show this message\n";
     cout << "  version               print the version\n";
@@ -33,6 +35,7 @@ int main(int argc, char *argv[])
 
     string cmd = argv[1];
     MyGit git;
+    bool ok = true;
 
     if (cmd == "help")
     {
@@ -75,6 +78,21 @@ int main(int argc, char *argv[])
     {
         git.status();
     }
+    else if (cmd == "branch")
+    {
+        if (argc > 2 && string(argv[2]) == "-d" && argc > 3)
+            ok = git.delete_branch(argv[3], false);
+        else if (argc > 2 && string(argv[2]) == "-D" && argc > 3)
+            ok = git.delete_branch(argv[3], true);
+        else if (argc > 2)
+            git.create_branch(argv[2]);
+        else
+            git.list_branches();
+    }
+    else if (cmd == "merge" && argc > 2)
+    {
+        ok = git.merge(argv[2]);
+    }
     else if (cmd == "rm")
     {
         if (argc > 3 && string(argv[2]) == "--cached")
@@ -93,5 +111,5 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    return 0;
+    return ok ? 0 : 1;
 }

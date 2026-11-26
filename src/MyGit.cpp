@@ -6,6 +6,7 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <cstdio>
 #include <ctime>
 #include <set>
 #include <sys/stat.h>
@@ -42,9 +43,19 @@ bool MyGit::repo_exists()
 
 // direct mkdir() call instead of shelling out, so we don't leave a stray
 // "nul" file behind on Linux (that redirect was a Windows-only habit)
+// mkdir() only creates the last component, so walk the path level by level
 void MyGit::create_dir(const string &path)
 {
-    MYGIT_MKDIR(path);
+    string built;
+    stringstream ss(path);
+    string part;
+    while (getline(ss, part, '/'))
+    {
+        if (part.empty())
+            continue;
+        built = built.empty() ? part : built + "/" + part;
+        MYGIT_MKDIR(built); // existing levels just fail silently, that is fine
+    }
 }
 
 void MyGit::init()
@@ -58,7 +69,11 @@ void MyGit::init()
     create_dir(root_dir);
     create_dir(objects_dir);
     create_dir(commits_dir);
-    write_file(head_file, "");
+    create_dir(refs_dir);
+    create_dir(tags_dir);
+    // HEAD points at a branch name, not a commit id, so commits land on
+    // refs/heads/<branch> and switching branches never rewrites history
+    write_file(head_file, "ref: refs/heads/master");
     cout << "Initialized empty MyGit repository in .mygit/" << endl;
 }
 
@@ -131,7 +146,10 @@ void MyGit::commit(const string &message)
     update_head(c.id);
     save_index(c.files); // staging area now matches HEAD, like git
 
-    cout << "[master " << c.id.substr(0, 7) << "] " << c.message
+    // attached HEAD names the branch; detached says so, like git does
+    string branch = current_branch();
+    cout << "[" << (branch.empty() ? "detached HEAD" : branch) << " "
+         << c.id.substr(0, 7) << "] " << c.message
          << " - " << c.files.size() << " file"
          << (c.files.size() == 1 ? "" : "s")
          << ", " << total_bytes << " bytes" << endl;
@@ -173,7 +191,7 @@ void MyGit::log(bool oneline)
     }
 }
 
-void MyGit::checkout(const string &hash)
+void MyGit::checkout(const string &target)
 {
     if (!repo_exists())
     {
@@ -181,33 +199,72 @@ void MyGit::checkout(const string &hash)
         return;
     }
 
-    // log prints 7-char hashes, so checkout should accept prefixes too
-    string resolved = resolve_commit(hash);
-    if (resolved.empty())
+    if (working_tree_dirty())
     {
-        cerr << "Error: Commit " << hash << " not found." << endl;
+        cerr << "error: your working tree has unstaged changes; "
+             << "commit or restore them first" << endl;
+        return;
+    }
+
+    string kind;
+    string resolved = resolve_target(target, kind);
+    if (kind.empty())
+    {
+        cerr << "error: '" << target
+             << "' is not a branch, a tag or a commit here." << endl;
         return;
     }
 
     Commit c = load_commit_object(resolved);
+    restore_tree(c);
 
+    if (kind == "branch")
+    {
+        // HEAD keeps pointing at the ref; commits will land on the branch
+        write_file(head_file, "ref: refs/heads/" + target);
+        cout << "Switched to branch '" << target << "'" << endl;
+    }
+    else
+    {
+        // a tag or commit id leaves the branch: HEAD holds the id itself
+        // (detached), so the current branch stays where it was
+        write_file(head_file, resolved);
+        cout << "HEAD is now at " << resolved.substr(0, 7)
+             << " (" << c.files.size() << " file"
+             << (c.files.size() == 1 ? "" : "s") << " restored)" << endl;
+    }
+}
+
+void MyGit::restore_tree(const Commit &target)
+{
     // files tracked now but absent from the target snapshot get removed,
     // otherwise checkout would leave stale leftovers behind
     Commit head = load_commit_object(get_head_commit_hash());
     for (auto const &item : head.files)
-        if (!c.files.count(item.first))
+        if (!target.files.count(item.first))
             remove(item.first.c_str());
 
-    for (auto const &item : c.files)
+    for (auto const &item : target.files)
     {
         string content = read_file(objects_dir + "/" + item.second);
         write_file(item.first, content);
     }
-    update_head(resolved);
-    save_index(c.files);
-    cout << "HEAD is now at " << resolved.substr(0, 7)
-         << " (" << c.files.size() << " file"
-         << (c.files.size() == 1 ? "" : "s") << " restored)" << endl;
+    save_index(target.files);
+}
+
+// a tracked file with content that differs from the index blocks checkout,
+// so the guard can refuse before anything gets overwritten
+bool MyGit::working_tree_dirty()
+{
+    auto index = load_index();
+    for (auto const &item : index)
+    {
+        if (!file_exists(item.first))
+            return true;
+        if (hash_content(read_file(item.first)) != item.second)
+            return true;
+    }
+    return false;
 }
 
 // exact match first, then a unique prefix match against commit ids
@@ -234,7 +291,6 @@ string MyGit::resolve_commit(const string &prefix)
     }
     return match;
 }
-
 
 // object names are content hashes; the pipeline lives in SHA256.{hpp,cpp}
 // (FNV-1a from v1.1 was replaced in v1.2 - see docs/INTERNALS.md)
@@ -312,17 +368,36 @@ Commit MyGit::load_commit_object(const string &hash)
     return f.close(), c;
 }
 
+// HEAD is symbolic ("ref: refs/heads/<name>") in repositories created from
+// now on. A bare commit id written by 1.2 still reads fine: it behaves as
+// a detached HEAD, and 'branch' + 'checkout' re-attaches from there.
 string MyGit::get_head_commit_hash()
 {
-    string h = read_file(head_file);
-    h.erase(remove(h.begin(), h.end(), '\n'), h.end());
-    h.erase(remove(h.begin(), h.end(), '\r'), h.end());
-    return h;
+    string raw = read_file(head_file);
+    raw.erase(remove(raw.begin(), raw.end(), '\r'), raw.end());
+    while (!raw.empty() && (raw.back() == '\n' || raw.back() == ' '))
+        raw.pop_back();
+
+    const string marker = "ref: refs/heads/";
+    if (raw.rfind(marker, 0) == 0)
+    {
+        string ref = raw.substr(marker.size());
+        string value = read_file(refs_dir + "/" + ref);
+        value.erase(remove(value.begin(), value.end(), '\n'), value.end());
+        value.erase(remove(value.begin(), value.end(), '\r'), value.end());
+        return value; // empty for a brand-new branch with no commits yet
+    }
+    return raw;
 }
 
+// move the current ref when attached, or HEAD itself when detached
 void MyGit::update_head(const string &hash)
 {
-    write_file(head_file, hash);
+    string branch = current_branch();
+    if (!branch.empty())
+        write_file(refs_dir + "/" + branch, hash);
+    else
+        write_file(head_file, hash);
 }
 
 void MyGit::status()
@@ -336,7 +411,16 @@ void MyGit::status()
     auto idx = load_index();
     Commit head = load_commit_object(get_head_commit_hash());
 
-    cout << "On branch master" << endl;
+    string branch = current_branch();
+    if (branch.empty())
+    {
+        string h = get_head_commit_hash();
+        cout << "HEAD detached at " << (h.size() > 7 ? h.substr(0, 7) : h) << endl;
+    }
+    else
+    {
+        cout << "On branch " << branch << endl;
+    }
 
     // diff between the last commit and the staging area
     bool staged_any = false;
