@@ -15,15 +15,17 @@ void print_help()
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
     cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
-    cout << "  show <hash>           inspect a single commit\n";
-    cout << "  status                show staged and unstaged changes\n";
+    cout << "  show <hash|tag>       inspect a single commit\n";
+    cout << "  status                show staged, unstaged and untracked changes\n";
     cout << "  branch [name]         list branches, or create one\n";
     cout << "  checkout <name|hash>  switch to a branch/tag, or detach at a commit\n";
     cout << "  merge <branch>        fast-forward the current branch to another\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
-    cout << "  rm --cached <file>... unstage files, keep them on disk\n";
+    cout << "  restore <file>        discard unstaged edits, back to HEAD's content\n";
+    cout << "  rm [--cached] <file>  remove a file, staging the deletion\n";
     cout << "  help                  show this message\n";
-    cout << "  version               print the version\n";
+    cout << "  version               print the version\n\n";
+    cout << "Respects .mygitignore; colors only when stdout is a terminal.\n";
 }
 
 int main(int argc, char *argv[])
@@ -101,17 +103,19 @@ int main(int argc, char *argv[])
         else
             git.list_tags();
     }
-    else if (cmd == "rm")
+    else if (cmd == "restore" && argc > 2)
+    {
+        for (int i = 2; i < argc; ++i)
+            git.restore(argv[i]);
+    }
+    else if (cmd == "rm" && argc > 2)
     {
         if (argc > 3 && string(argv[2]) == "--cached")
             for (int i = 3; i < argc; ++i)
                 git.remove_staged(argv[i]);
         else
-        {
-            cerr << "refusing to touch working files; "
-                 << "use 'mygit rm --cached <file>' to unstage" << endl;
-            return 1;
-        }
+            for (int i = 2; i < argc; ++i)
+                git.remove_file(argv[i]);
     }
     else
     {

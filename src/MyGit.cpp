@@ -422,7 +422,8 @@ void MyGit::status()
         cout << "On branch " << branch << endl;
     }
 
-    // diff between the last commit and the staging area
+    // diff between the last commit and the staging area; a path tracked by
+    // HEAD but missing from the index is a staged deletion (mygit rm)
     bool staged_any = false;
     for (auto const &item : idx)
     {
@@ -436,6 +437,18 @@ void MyGit::status()
             }
             cout << (it == head.files.end() ? "  new file: " : "  modified: ")
                  << item.first << endl;
+        }
+    }
+    for (auto const &item : head.files)
+    {
+        if (!idx.count(item.first))
+        {
+            if (!staged_any)
+            {
+                cout << "Changes to be committed:" << endl;
+                staged_any = true;
+            }
+            cout << "  deleted:  " << item.first << endl;
         }
     }
     if (!staged_any)
@@ -579,4 +592,69 @@ void MyGit::remove_staged(const string &filename)
     }
     save_index(index);
     cout << "Unstaged '" << filename << "'" << endl;
+}
+
+// like git rm: the file leaves the working tree and the deletion is staged
+// (status shows it under "Changes to be committed" until the next commit)
+void MyGit::remove_file(const string &filename)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    auto index = load_index();
+    Commit head = load_commit_object(get_head_commit_hash());
+    bool in_index = index.count(filename) > 0;
+    bool in_head = head.files.count(filename) > 0;
+
+    if (!in_index && !in_head)
+    {
+        cerr << "error: '" << filename << "' is not tracked; nothing to remove." << endl;
+        return;
+    }
+
+    // refuse to destroy unsaved work silently, like git rm does
+    if (in_index && file_exists(filename) &&
+        hash_content(read_file(filename)) != index[filename])
+    {
+        cerr << "error: '" << filename
+             << "' has changes staged in the index but differs on disk; "
+             << "commit or restore it first." << endl;
+        return;
+    }
+
+    if (file_exists(filename))
+        remove(filename.c_str());
+    index.erase(filename);
+    save_index(index);
+    cout << "Removed '" << filename << "'" << endl;
+}
+
+void MyGit::restore(const string &filename)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    Commit head = load_commit_object(get_head_commit_hash());
+    if (head.id.empty())
+    {
+        cerr << "error: no commits yet; nothing to restore from." << endl;
+        return;
+    }
+
+    auto it = head.files.find(filename);
+    if (it == head.files.end())
+    {
+        cerr << "error: '" << filename << "' is not tracked by HEAD; "
+             << "nothing to restore." << endl;
+        return;
+    }
+
+    write_file(filename, read_file(objects_dir + "/" + it->second));
+    cout << "Restored '" << filename << "' from HEAD" << endl;
 }
