@@ -539,8 +539,9 @@ void MyGit::show(const string &hash)
         return;
     }
 
-    string resolved = resolve_commit(hash);
-    if (resolved.empty())
+    string kind;
+    string resolved = resolve_target(hash, kind);
+    if (kind.empty())
     {
         cerr << "Error: Commit " << hash << " not found." << endl;
         return;
@@ -548,6 +549,10 @@ void MyGit::show(const string &hash)
 
     Commit c = load_commit_object(resolved);
     cout << "commit " << c.id << endl;
+    if (kind == "tag")
+        cout << "tag " << hash << endl;
+    if (kind == "branch")
+        cout << "branch " << hash << endl;
     if (!c.parent_id.empty())
         cout << "parent " << c.parent_id << endl;
     cout << "Date:    " << c.timestamp << endl;
