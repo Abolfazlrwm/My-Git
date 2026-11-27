@@ -18,8 +18,9 @@ void print_help()
     cout << "  show <hash>           inspect a single commit\n";
     cout << "  status                show staged and unstaged changes\n";
     cout << "  branch [name]         list branches, or create one\n";
-    cout << "  checkout <name|hash>  switch to a branch, or detach at a commit\n";
+    cout << "  checkout <name|hash>  switch to a branch/tag, or detach at a commit\n";
     cout << "  merge <branch>        fast-forward the current branch to another\n";
+    cout << "  tag [name [hash]]     list tags, or tag a commit\n";
     cout << "  rm --cached <file>... unstage files, keep them on disk\n";
     cout << "  help                  show this message\n";
     cout << "  version               print the version\n";
@@ -92,6 +93,13 @@ int main(int argc, char *argv[])
     else if (cmd == "merge" && argc > 2)
     {
         ok = git.merge(argv[2]);
+    }
+    else if (cmd == "tag")
+    {
+        if (argc > 2)
+            git.create_tag(argv[2], argc > 3 ? argv[3] : "");
+        else
+            git.list_tags();
     }
     else if (cmd == "rm")
     {

@@ -266,8 +266,63 @@ bool MyGit::merge(const string &name)
     restore_tree(tip);
     update_head(target);
     cout << "Fast-forward" << endl;
-    cout << "  " << head.substr(0, 7) << " -> "
-         << target.substr(0, 7)
+    cout << "  " << head.substr(0, 7) << " -> " << term::yellow()
+         << target.substr(0, 7) << term::reset()
          << " (" << name << ")" << endl;
     return true;
+}
+
+void MyGit::create_tag(const string &name, const string &hash)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+    if (!valid_ref_name(name))
+    {
+        cerr << "error: '" << name << "' is not a valid tag name." << endl;
+        return;
+    }
+    if (tag_exists(name))
+    {
+        cerr << "error: tag '" << name << "' already exists." << endl;
+        return;
+    }
+
+    string resolved = hash.empty() ? get_head_commit_hash() : resolve_commit(hash);
+    if (resolved.empty())
+    {
+        cerr << "error: commit '" << (hash.empty() ? "HEAD" : hash)
+             << "' not found." << endl;
+        return;
+    }
+    write_file(tags_dir + "/" + name, resolved);
+    cout << "Created tag '" << name << "' at " << resolved.substr(0, 7) << endl;
+}
+
+void MyGit::list_tags()
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return;
+    }
+
+    vector<string> names;
+    error_code ec;
+    for (const auto &entry : fs::directory_iterator(tags_dir, ec))
+        names.push_back(entry.path().filename().string());
+    sort(names.begin(), names.end());
+
+    if (names.empty())
+    {
+        cout << "No tags yet." << endl;
+        return;
+    }
+    for (const string &name : names)
+    {
+        string h = read_file(tags_dir + "/" + name);
+        cout << name << " " << h.substr(0, 7) << endl;
+    }
 }
