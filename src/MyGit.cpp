@@ -85,6 +85,12 @@ void MyGit::add(const string &filename)
         return;
     }
 
+    if (is_ignored(filename))
+    {
+        cout << "Skipping '" << filename << "': matched by .mygitignore" << endl;
+        return;
+    }
+
     string content = read_file(filename);
     if (content.empty() && fstream(filename).fail())
     {
@@ -425,6 +431,7 @@ void MyGit::status()
     // diff between the last commit and the staging area; a path tracked by
     // HEAD but missing from the index is a staged deletion (mygit rm)
     bool staged_any = false;
+    set<string> reported;
     for (auto const &item : idx)
     {
         auto it = head.files.find(item.first);
@@ -435,8 +442,9 @@ void MyGit::status()
                 cout << "Changes to be committed:" << endl;
                 staged_any = true;
             }
-            cout << (it == head.files.end() ? "  new file: " : "  modified: ")
+            cout << (it == head.files.end() ? "  new file:   " : "  modified:   ")
                  << item.first << endl;
+            reported.insert(item.first);
         }
     }
     for (auto const &item : head.files)
@@ -448,11 +456,10 @@ void MyGit::status()
                 cout << "Changes to be committed:" << endl;
                 staged_any = true;
             }
-            cout << "  deleted:  " << item.first << endl;
+            cout << "  deleted:    " << item.first << endl;
+            reported.insert(item.first);
         }
     }
-    if (!staged_any)
-        cout << "nothing to commit (stage files with 'mygit add')" << endl;
 
     // files whose on-disk content drifted away from the staged snapshot
     bool dirty_any = false;
@@ -478,6 +485,45 @@ void MyGit::status()
             cout << "  modified: " << item.first << endl;
         }
     }
+
+    // files in the tree that no commit or index entry knows about
+    namespace fs = std::filesystem;
+    set<string> untracked;
+    error_code ec;
+    for (auto it = fs::recursive_directory_iterator(".", fs::directory_options::skip_permission_denied, ec);
+         it != fs::recursive_directory_iterator(); it.increment(ec))
+    {
+        if (ec)
+            break;
+        if (it->is_directory(ec))
+        {
+            string dir = it->path().string();
+            if (dir == "./" + root_dir || dir == "." + root_dir)
+                it.disable_recursion_pending(); // never walk into the store
+            continue;
+        }
+        string path = it->path().string();
+        if (path.rfind("./", 0) == 0)
+            path = path.substr(2);
+        if (reported.count(path) || idx.count(path) || head.files.count(path))
+            continue;
+        if (is_ignored(path))
+            continue;
+        untracked.insert(path);
+    }
+    if (!untracked.empty())
+    {
+        cout << "Untracked files:" << endl;
+        for (auto const &path : untracked)
+            cout << "  " << path << endl;
+        cout << "nothing added to commit (stage files with 'mygit add')" << endl;
+        return;
+    }
+
+    if (!staged_any && !dirty_any)
+        cout << "nothing to commit, working tree clean" << endl;
+    else if (!staged_any)
+        cout << "no changes added to commit (stage with 'mygit add')" << endl;
 }
 
 void MyGit::diff(bool staged)
@@ -657,4 +703,103 @@ void MyGit::restore(const string &filename)
 
     write_file(filename, read_file(objects_dir + "/" + it->second));
     cout << "Restored '" << filename << "' from HEAD" << endl;
+}
+
+// -----------------------------------------------------------------------
+// .mygitignore
+//
+// one pattern per line, '#' starts a comment:
+//   no slash      -> matches a path component anywhere ("*.log", "build")
+//   with slash    -> anchored to the repo root ("docs/*.md")
+//   trailing '/'  -> the pattern names a directory; everything under it
+//                    is ignored too
+// '*' matches any run of characters within one component, '?' exactly one.
+// -----------------------------------------------------------------------
+namespace
+{
+    bool glob_match(const string &pattern, const string &text, size_t p = 0, size_t t = 0)
+    {
+        while (true)
+        {
+            if (p == pattern.size())
+                return t == text.size();
+            char pc = pattern[p];
+            if (pc == '*')
+            {
+                for (size_t k = t; k <= text.size(); ++k)
+                    if (glob_match(pattern, text, p + 1, k))
+                        return true;
+                return false;
+            }
+            if (t == text.size())
+                return false;
+            char tc = text[t];
+            bool ok = (pc == '?') ? (tc != '/') : (pc == tc);
+            if (!ok)
+                return false;
+            ++p;
+            ++t;
+        }
+    }
+
+    string trim_line(string line)
+    {
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
+            line.pop_back();
+        size_t start = line.find_first_not_of(' ');
+        if (start == string::npos)
+            return "";
+        return line.substr(start);
+    }
+
+    bool matches_pattern(const string &pattern, const string &path)
+    {
+        string pat = pattern;
+        bool is_dir = !pat.empty() && pat.back() == '/';
+        if (is_dir)
+            pat.pop_back();
+
+        if (pat.find('/') == string::npos)
+        {
+            // component match: any piece of the path, basename included
+            size_t start = 0;
+            if (glob_match(pat, path))
+                return true;
+            while (start <= path.size())
+            {
+                size_t slash = path.find('/', start);
+                string component = path.substr(start,
+                                               (slash == string::npos ? path.size() : slash) - start);
+                if (glob_match(pat, component))
+                    return true;
+                if (slash == string::npos)
+                    break;
+                start = slash + 1;
+            }
+            return false;
+        }
+
+        if (glob_match(pat, path))
+            return true;
+        if (is_dir && path.rfind(pat + "/", 0) == 0)
+            return true; // everything inside an ignored directory
+        return false;
+    }
+}
+
+bool MyGit::is_ignored(const string &path)
+{
+    ifstream f(ignore_file.c_str());
+    if (!f)
+        return false;
+    string line;
+    while (getline(f, line))
+    {
+        line = trim_line(line);
+        if (line.empty() || line[0] == '#')
+            continue;
+        if (matches_pattern(line, path))
+            return true;
+    }
+    return false;
 }
