@@ -1,6 +1,7 @@
 #include "MyGit.hpp"
 #include "SHA256.hpp"
 #include "Diff.hpp"
+#include "Term.hpp"
 #include "version.hpp"
 #include <iomanip>
 #include <iostream>
@@ -155,8 +156,8 @@ void MyGit::commit(const string &message)
     // attached HEAD names the branch; detached says so, like git does
     string branch = current_branch();
     cout << "[" << (branch.empty() ? "detached HEAD" : branch) << " "
-         << c.id.substr(0, 7) << "] " << c.message
-         << " - " << c.files.size() << " file"
+         << term::yellow() << c.id.substr(0, 7) << term::reset() << "] "
+         << c.message << " - " << c.files.size() << " file"
          << (c.files.size() == 1 ? "" : "s")
          << ", " << total_bytes << " bytes" << endl;
 }
@@ -184,11 +185,12 @@ void MyGit::log(bool oneline)
 
         if (oneline)
         {
-            cout << "* " << c.id.substr(0, 7) << " " << c.message << endl;
+            cout << "* " << term::yellow() << c.id.substr(0, 7) << term::reset()
+                 << " " << c.message << endl;
         }
         else
         {
-            cout << "Commit:  " << c.id << endl;
+            cout << "Commit:  " << term::yellow() << c.id << term::reset() << endl;
             cout << "Date:    " << c.timestamp << endl;
             cout << "Message: " << c.message << endl;
             cout << "-----------------------------------" << endl;
@@ -208,7 +210,7 @@ void MyGit::checkout(const string &target)
     if (working_tree_dirty())
     {
         cerr << "error: your working tree has unstaged changes; "
-             << "commit or restore them first" << endl;
+             << "commit or 'mygit restore' them first" << endl;
         return;
     }
 
@@ -237,7 +239,10 @@ void MyGit::checkout(const string &target)
         write_file(head_file, resolved);
         cout << "HEAD is now at " << resolved.substr(0, 7)
              << " (" << c.files.size() << " file"
-             << (c.files.size() == 1 ? "" : "s") << " restored)" << endl;
+             << (c.files.size() == 1 ? "" : "s") << " restored)";
+        if (kind == "tag")
+            cout << ", tag: " << target;
+        cout << endl;
     }
 }
 
@@ -256,21 +261,6 @@ void MyGit::restore_tree(const Commit &target)
         write_file(item.first, content);
     }
     save_index(target.files);
-}
-
-// a tracked file with content that differs from the index blocks checkout,
-// so the guard can refuse before anything gets overwritten
-bool MyGit::working_tree_dirty()
-{
-    auto index = load_index();
-    for (auto const &item : index)
-    {
-        if (!file_exists(item.first))
-            return true;
-        if (hash_content(read_file(item.first)) != item.second)
-            return true;
-    }
-    return false;
 }
 
 // exact match first, then a unique prefix match against commit ids
@@ -374,9 +364,9 @@ Commit MyGit::load_commit_object(const string &hash)
     return f.close(), c;
 }
 
-// HEAD is symbolic ("ref: refs/heads/<name>") in repositories created from
-// now on. A bare commit id written by 1.2 still reads fine: it behaves as
-// a detached HEAD, and 'branch' + 'checkout' re-attaches from there.
+// HEAD is symbolic ("ref: refs/heads/<name>") in repos created since 1.3.
+// Repos from 1.2 kept a raw commit id there, which now reads as a detached
+// HEAD - old histories keep working without a migration step.
 string MyGit::get_head_commit_hash()
 {
     string raw = read_file(head_file);
@@ -425,7 +415,7 @@ void MyGit::status()
     }
     else
     {
-        cout << "On branch " << branch << endl;
+        cout << "On branch " << term::bold() << branch << term::reset() << endl;
     }
 
     // diff between the last commit and the staging area; a path tracked by
@@ -439,11 +429,11 @@ void MyGit::status()
         {
             if (!staged_any)
             {
-                cout << "Changes to be committed:" << endl;
+                cout << term::bold() << "Changes to be committed:" << term::reset() << endl;
                 staged_any = true;
             }
             cout << (it == head.files.end() ? "  new file:   " : "  modified:   ")
-                 << item.first << endl;
+                 << term::green() << item.first << term::reset() << endl;
             reported.insert(item.first);
         }
     }
@@ -453,10 +443,11 @@ void MyGit::status()
         {
             if (!staged_any)
             {
-                cout << "Changes to be committed:" << endl;
+                cout << term::bold() << "Changes to be committed:" << term::reset() << endl;
                 staged_any = true;
             }
-            cout << "  deleted:    " << item.first << endl;
+            cout << "  deleted:    "
+                 << term::red() << item.first << term::reset() << endl;
             reported.insert(item.first);
         }
     }
@@ -469,20 +460,22 @@ void MyGit::status()
         {
             if (!dirty_any)
             {
-                cout << "Changes not staged for commit:" << endl;
+                cout << term::bold() << "Changes not staged for commit:" << term::reset() << endl;
                 dirty_any = true;
             }
-            cout << "  deleted:  " << item.first << endl;
+            cout << "  deleted:  "
+                 << term::red() << item.first << term::reset() << endl;
             continue;
         }
         if (hash_content(read_file(item.first)) != item.second)
         {
             if (!dirty_any)
             {
-                cout << "Changes not staged for commit:" << endl;
+                cout << term::bold() << "Changes not staged for commit:" << term::reset() << endl;
                 dirty_any = true;
             }
-            cout << "  modified: " << item.first << endl;
+            cout << "  modified: "
+                 << term::red() << item.first << term::reset() << endl;
         }
     }
 
@@ -513,9 +506,9 @@ void MyGit::status()
     }
     if (!untracked.empty())
     {
-        cout << "Untracked files:" << endl;
+        cout << term::bold() << "Untracked files:" << term::reset() << endl;
         for (auto const &path : untracked)
-            cout << "  " << path << endl;
+            cout << "  " << term::red() << path << term::reset() << endl;
         cout << "nothing added to commit (stage files with 'mygit add')" << endl;
         return;
     }
@@ -579,14 +572,24 @@ void MyGit::diff(bool staged)
 
         bool deleted = base.count(path) && !target.count(path);
         bool added = !base.count(path) && target.count(path);
-        cout << "diff -- " << path;
+        cout << term::bold() << "diff -- " << path;
         if (deleted)
             cout << " (deleted)";
         else if (added)
             cout << " (new file)";
-        cout << endl;
+        cout << term::reset() << endl;
 
-        cout << diffing::unified(old_text, new_text);
+        // colors are applied here rather than baked into the diff, so the
+        // unified() helper stays usable as plain data
+        for (const string &line : diffing::split_view(old_text, new_text))
+        {
+            const char *paint = term::paint("");
+            if (line.rfind("+", 0) == 0)
+                paint = term::green();
+            else if (line.rfind("-", 0) == 0)
+                paint = term::red();
+            cout << paint << line << term::reset() << endl;
+        }
     }
 }
 
@@ -607,7 +610,7 @@ void MyGit::show(const string &hash)
     }
 
     Commit c = load_commit_object(resolved);
-    cout << "commit " << c.id << endl;
+    cout << "commit " << term::yellow() << c.id << term::reset() << endl;
     if (kind == "tag")
         cout << "tag " << hash << endl;
     if (kind == "branch")
@@ -703,6 +706,21 @@ void MyGit::restore(const string &filename)
 
     write_file(filename, read_file(objects_dir + "/" + it->second));
     cout << "Restored '" << filename << "' from HEAD" << endl;
+}
+
+// a tracked file with content that differs from the index blocks checkout,
+// so the guard can refuse before anything gets overwritten
+bool MyGit::working_tree_dirty()
+{
+    auto index = load_index();
+    for (auto const &item : index)
+    {
+        if (!file_exists(item.first))
+            return true;
+        if (hash_content(read_file(item.first)) != item.second)
+            return true;
+    }
+    return false;
 }
 
 // -----------------------------------------------------------------------
