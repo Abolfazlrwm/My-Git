@@ -8,6 +8,7 @@ MYGIT="$(cd "$(dirname "$MYGIT")" && pwd)/$(basename "$MYGIT")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
+export MYGIT_COLOR=never
 
 pass=0
 fail=0
@@ -50,11 +51,37 @@ check_missing() { # check_missing <description> <path>
     fi
 }
 
+check_dir() { # check_dir <description> <path>
+    if [[ -d "$2" ]]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL: $1 (missing dir: $2)"
+    fi
+}
+
+# sha256 of stdin, portable: coreutils on Linux, shasum on macOS,
+# openssl as a last resort
+sha256_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -d' ' -f1
+    else
+        openssl dgst -sha256 -r | cut -d' ' -f1
+    fi
+}
+
 # outside a repository the tool should refuse to work
 out=$("$MYGIT" status 2>&1); check "status outside a repo" "not a MyGit repository" "$out"
 out=$("$MYGIT" log 2>&1);     check "log outside a repo" "not a MyGit repository" "$out"
 
 "$MYGIT" init >/dev/null
+check_file "init creates the store" ".mygit/HEAD"
+check_dir "init creates refs/heads" ".mygit/refs/heads"
+check_dir "init creates tags" ".mygit/tags"
+out=$(cat .mygit/HEAD); check "HEAD is symbolic" "ref: refs/heads/master" "$out"
+
 out=$("$MYGIT" init 2>&1); check "double init rejected" "already exists" "$out"
 
 out=$("$MYGIT" version 2>&1); check "version prints" "mygit 1." "$out"
@@ -68,7 +95,7 @@ check "multi-file add" "Staged file: notes.txt" "$out"
 
 # the object store must use real sha256: the staged object file for
 # hello.txt has to be named exactly like the sha256 of its content
-expected_hash=$(printf 'hello mygit\n' | sha256sum | cut -d' ' -f1)
+expected_hash=$(printf 'hello mygit\n' | sha256_stdin)
 check_file "sha256 object naming" ".mygit/objects/$expected_hash"
 
 out=$("$MYGIT" add ghost.txt 2>&1); check "missing file rejected" "not found" "$out"
@@ -76,6 +103,7 @@ out=$("$MYGIT" add ghost.txt 2>&1); check "missing file rejected" "not found" "$
 out=$("$MYGIT" commit -m "first snapshot" 2>&1)
 check "commit reports file count" "2 files" "$out"
 check "commit reports bytes" "bytes" "$out"
+check "commit names the branch" "[master" "$out"
 
 out=$("$MYGIT" commit -m "empty attempt" 2>&1)
 check "identical commit rejected" "Nothing to commit" "$out"
@@ -107,6 +135,7 @@ out=$("$MYGIT" diff 2>&1)
 check "diff keeps unchanged context" " one" "$out"
 check "diff marks removals" "-two" "$out"
 check "diff marks additions" "+TWO" "$out"
+"$MYGIT" restore multi.txt >/dev/null   # clean up before switching around
 
 out=$("$MYGIT" log --oneline 2>&1)
 check "oneline log shows newest" "add multi" "$out"
@@ -121,24 +150,114 @@ check "show lists files" "Files:" "$out"
 echo "scratch" > extra.txt
 "$MYGIT" add extra.txt >/dev/null
 out=$("$MYGIT" rm --cached extra.txt 2>&1); check "rm --cached unstages" "Unstaged" "$out"
-out=$("$MYGIT" status 2>&1); check "unstage reaches status" "nothing to commit" "$out"
+out=$("$MYGIT" status 2>&1); check "unstage reaches status" "nothing added to commit" "$out"
 check_file "rm --cached keeps the file" "extra.txt"
 out=$("$MYGIT" rm --cached extra.txt 2>&1); check "rm of unstaged file rejected" "is not staged" "$out"
-out=$("$MYGIT" rm extra.txt 2>&1); check "plain rm refused" "refusing to touch working files" "$out"
+
+# a real rm deletes the file and stages the deletion
+echo "tracked" > doomed.txt
+"$MYGIT" add doomed.txt >/dev/null
+"$MYGIT" commit -m "add doomed" >/dev/null
+echo "edited locally" > doomed.txt
+out=$("$MYGIT" rm doomed.txt 2>&1)
+check "rm refuses local changes" "has changes staged" "$out"
+check_file "rm refusal keeps the file" "doomed.txt"
+"$MYGIT" restore doomed.txt >/dev/null
+out=$("$MYGIT" rm doomed.txt 2>&1); check "rm removes the file" "Removed" "$out"
+check_missing "rm deleted from disk" "doomed.txt"
+out=$("$MYGIT" status 2>&1); check "rm stages the deletion" "deleted:    doomed.txt" "$out"
+out=$("$MYGIT" rm never-added.txt 2>&1); check "rm of untracked file rejected" "not tracked" "$out"
 
 echo "unsaved edit" >> hello.txt
 out=$("$MYGIT" status 2>&1)
 check "status detects unstaged edit" "Changes not staged for commit" "$out"
 
+# checkout refuses to burn unsaved work, restore backs out of it
+out=$("$MYGIT" checkout HEAD 2>&1)
+check "dirty checkout refused" "unstaged changes" "$out"
+out=$("$MYGIT" restore hello.txt 2>&1); check "restore brings back HEAD" "Restored" "$out"
+out=$(cat hello.txt); check "restore content matches" "hello mygit" "$out"
+
 first_hash=$("$MYGIT" log --oneline | tail -1 | awk '{print $2}')
 "$MYGIT" checkout "$first_hash" >/dev/null
 out=$(cat notes.txt); check "checkout restores old content" "v1 line" "$out"
 check_missing "checkout removes later files" "multi.txt"
-out=$("$MYGIT" log --oneline 2>&1); check "HEAD moved back" "first snapshot" "$out"
+out=$("$MYGIT" status 2>&1); check "status shows detached head" "HEAD detached at" "$out"
 
-out=$("$MYGIT" checkout deadbeef 2>&1); check "unknown hash rejected" "not found" "$out"
+out=$("$MYGIT" checkout deadbeef 2>&1); check "unknown hash rejected" "not a branch" "$out"
+
+# ---- branches ---------------------------------------------------------
+"$MYGIT" checkout master >/dev/null
+out=$("$MYGIT" branch dev 2>&1); check "branch created" "Created branch 'dev'" "$out"
+out=$("$MYGIT" branch 2>&1)
+check "branch lists current" "* master" "$out"
+check "branch lists others" "  dev" "$out"
+out=$("$MYGIT" branch dev 2>&1); check "duplicate branch rejected" "already exists" "$out"
+out=$("$MYGIT" branch "bad name" 2>&1); check "invalid branch name rejected" "not a valid branch name" "$out"
+out=$("$MYGIT" branch -d master 2>&1); check "deleting current branch refused" "branch you are on" "$out"
+
+"$MYGIT" checkout dev >/dev/null
+out=$("$MYGIT" status 2>&1); check "status follows the branch" "On branch dev" "$out"
+echo "dev edit" >> notes.txt
+"$MYGIT" add notes.txt >/dev/null
+out=$("$MYGIT" commit -m "on dev" 2>&1); check "commit lands on branch" "[dev" "$out"
+
+echo devfile > dev.txt
+"$MYGIT" add dev.txt >/dev/null
+"$MYGIT" commit -m "dev adds a file" >/dev/null
+"$MYGIT" checkout master >/dev/null
+check_missing "switching branches hides dev.txt" "dev.txt"
+"$MYGIT" checkout dev >/dev/null
+check_file "switching back restores dev.txt" "dev.txt"
+"$MYGIT" checkout master >/dev/null
+
+out=$("$MYGIT" merge dev 2>&1)
+check "ff merge announces itself" "Fast-forward" "$out"
+check_file "merge brought dev.txt over" "dev.txt"
+out=$(cat .mygit/refs/heads/master); check "master ref moved" "$("$MYGIT" log --oneline | head -1 | awk '{print $2}')" "${out:0:7}"
+out=$("$MYGIT" merge dev 2>&1); check "redundant merge is a no-op" "Already up to date" "$out"
+
+out=$("$MYGIT" branch -d dev 2>&1); check "merged branch deletes" "Deleted branch 'dev'" "$out"
+out=$("$MYGIT" checkout dev 2>&1); check "deleted branch is gone" "not a branch" "$out"
+
+# a diverged branch must be refused, not invented
+"$MYGIT" branch topic >/dev/null
+"$MYGIT" checkout topic >/dev/null
+echo topic > topic.txt
+"$MYGIT" add topic.txt >/dev/null
+"$MYGIT" commit -m "topic work" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo more > more.txt
+"$MYGIT" add more.txt >/dev/null
+"$MYGIT" commit -m "master moves on" >/dev/null
+out=$("$MYGIT" merge topic 2>&1); check "diverged merge refused" "diverged" "$out"
+out=$("$MYGIT" branch -d topic 2>&1); check "unmerged delete needs -D" "not fully merged" "$out"
+out=$("$MYGIT" branch -D topic 2>&1); check "forced delete works" "Deleted branch 'topic'" "$out"
+
+# ---- tags -------------------------------------------------------------
+out=$("$MYGIT" tag v0.9 2>&1); check "tag created" "Created tag 'v0.9'" "$out"
+out=$("$MYGIT" tag v0.9 2>&1); check "duplicate tag rejected" "already exists" "$out"
+out=$("$MYGIT" tag 2>&1); check "tag listing shows the tag" "v0.9" "$out"
+"$MYGIT" checkout v0.9 >/dev/null
+out=$("$MYGIT" status 2>&1); check "checkout by tag detaches" "HEAD detached at" "$out"
+out=$("$MYGIT" show v0.9 2>&1); check "show resolves tags" "tag v0.9" "$out"
+"$MYGIT" checkout master >/dev/null
+
+# ---- .mygitignore and untracked --------------------------------------
+printf '*.log\n# build output\ntmp/\n' > .mygitignore
+echo "junk" > run.log
+mkdir -p tmp/cache
+echo "deep" > tmp/cache/deep.bin
+echo "visible" > untracked.txt
+out=$("$MYGIT" add run.log 2>&1); check "ignored file skipped on add" "matched by .mygitignore" "$out"
+out=$("$MYGIT" status 2>&1)
+check "untracked section present" "Untracked files:" "$out"
+check "untracked file listed" "untracked.txt" "$out"
+out=$(grep -c "run.log" <<<"$out"); check "ignored file not listed" "0" "$out"
+out=$("$MYGIT" add untracked.txt 2>&1); check "untracked file can be staged" "Staged file: untracked.txt" "$out"
 
 out=$("$MYGIT" help 2>&1); check "help lists commands" "checkout" "$out"
+check "help documents merge" "merge" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"
