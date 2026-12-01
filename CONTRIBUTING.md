@@ -35,6 +35,11 @@ behavior need checks there — CI runs the same script with gcc, clang,
 MinGW and an MSVC compile check, so what passes locally is what gates
 the merge.
 
+If your change touches the hot paths (`add`, `status`, `checkout`), a
+before/after run of `python3 scripts/benchmark.py ./mygit` is welcome in
+the PR description; the harness and methodology live in
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
 ## Ground rules
 
 - Keep the public behavior stable unless the issue explicitly calls for a change.
