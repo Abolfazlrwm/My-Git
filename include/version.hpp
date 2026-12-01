@@ -3,8 +3,8 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.2.0 adds diff, show, rm
-    constexpr const char *VERSION = "1.2.0";
+    // keep in sync with the release tags; v1.3.0 adds branches, merge, tags
+    constexpr const char *VERSION = "1.3.0";
 }
 
 #endif
