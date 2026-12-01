@@ -27,7 +27,7 @@ this page, on the machine described below.
 | --- | --- |
 | CPU | Intel Xeon (virtualized, 2 vCPU, shared cloud host) |
 | OS | Linux 5.10.134, glibc 2.41 |
-| mygit | 1.3.0, built with g++ 14.2, `-O0` (the Makefile's default flags) |
+| mygit | 1.4.0, built with g++ 14.2, `-O0` (the Makefile's default flags) |
 | git (reference) | 2.47.3 |
 
 Shared virtualized CPUs make absolute numbers wobble; the *ratios* between
@@ -42,24 +42,24 @@ make && python3 scripts/benchmark.py ./mygit 300 5
 
 | tool | scenario | median | min | max |
 | --- | --- | ---: | ---: | ---: |
-| mygit | init | 1.2 | 1.1 | 1.4 |
-| git | init | 2.2 | 2.1 | 2.7 |
-| mygit | add-first | 104.9 | 92.5 | 114.3 |
-| git | add-first | 28.6 | 25.1 | 29.2 |
-| mygit | commit | 3.8 | 3.7 | 5.2 |
-| git | commit | 13.5 | 12.8 | 15.4 |
-| mygit | re-add-unchanged | 139.0 | 132.6 | 170.1 |
-| git | re-add-unchanged | 4.7 | 2.6 | 4.7 |
-| mygit | status-clean | 14.2 | 14.1 | 14.3 |
-| git | status-clean | 4.0 | 3.8 | 5.5 |
-| mygit | status-dirty | 14.3 | 14.1 | 14.5 |
-| git | status-dirty | 4.0 | 3.9 | 4.3 |
-| mygit | diff-dirty | 6.8 | 6.8 | 7.5 |
-| git | diff-dirty | 3.9 | 3.9 | 4.0 |
+| mygit | init | 1.8 | 1.7 | 1.9 |
+| git | init | 4.7 | 4.5 | 5.8 |
+| mygit | add-first | 104.4 | 102.1 | 112.6 |
+| git | add-first | 63.3 | 55.4 | 76.0 |
+| mygit | commit | 3.9 | 3.8 | 4.1 |
+| git | commit | 18.8 | 16.2 | 25.4 |
+| mygit | re-add-unchanged | 139.1 | 136.5 | 143.7 |
+| git | re-add-unchanged | 4.9 | 1.7 | 5.1 |
+| mygit | status-clean | 14.2 | 14.1 | 14.4 |
+| git | status-clean | 4.1 | 2.0 | 4.2 |
+| mygit | status-dirty | 14.7 | 14.3 | 30.8 |
+| git | status-dirty | 4.0 | 3.9 | 4.2 |
+| mygit | diff-dirty | 6.9 | 6.8 | 7.3 |
+| git | diff-dirty | 3.9 | 2.0 | 5.3 |
 | mygit | log | 1.3 | 1.3 | 1.3 |
-| git | log | 1.0 | 1.0 | 1.2 |
-| mygit | checkout-switch | 20.6 | 19.9 | 21.0 |
-| git | checkout-switch | 5.1 | 3.6 | 5.5 |
+| git | log | 1.1 | 1.1 | 1.2 |
+| mygit | checkout-switch | 20.6 | 19.8 | 21.1 |
+| git | checkout-switch | 4.8 | 2.9 | 4.8 |
 
 All values are milliseconds.
 
@@ -70,7 +70,7 @@ All values are milliseconds.
   end to end. For the repository sizes this tool is built for, nothing here
   is noticeable at a keyboard.
 - **`commit` (and `init`) are the scenarios where mygit comes out ahead**
-  (3.8 ms vs 13.5 ms, and 1.2 ms vs 2.2 ms): a commit is "read the index,
+  (3.9 ms vs 18.8 ms, and 1.8 ms vs 4.7 ms): a commit is "read the index,
   write one text file, move one ref", while git does considerably more
   bookkeeping per commit even at this scale. The honest caveat: both numbers
   are dominated by fixed per-process work, and at one commit of history this
@@ -80,14 +80,14 @@ All values are milliseconds.
   On top of that, `add` handles one file per call, and each call loads and
   rewrites the whole index — staging 300 files means 300 index rewrites.
   git's index caches per-file stat metadata, so a re-`add` of an unchanged
-  tree skips the file contents entirely (4.7 ms). The hashing itself is not
+  tree skips the file contents entirely (4.9 ms). The hashing itself is not
   the problem — reading and SHA-256-hashing the whole 537.8 KB tree takes
   about 3 ms measured on the same machine — the cost is the per-file
   load/index-rewrite cycle. A stat cache plus a batched `add` would close
   most of this gap; it is tracked as future work in the issues.
 - **`checkout-switch` rewrites all 300 files** (20.6 ms), because the tool
   materializes the tree from objects on every switch. git's index lets it
-  touch only files that actually differ, hence 5.1 ms.
+  touch only files that actually differ, hence 4.8 ms.
 - **Scaling expectation, clearly labeled as an extrapolation:** the workload
   scales roughly linearly in file count for the add/status scenarios, so a
   3,000-file tree would land around 1.4 s for `re-add-unchanged` on the
