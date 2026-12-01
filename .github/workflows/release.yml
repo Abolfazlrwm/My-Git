@@ -1,5 +1,6 @@
-# Builds the linux binary on tag pushes and attaches it to the GitHub
-# release. Create (or publish) the release first; CI fills in the assets.
+# Builds the release binaries on tag pushes and attaches them to the
+# GitHub release. One job per platform; the release itself is created by
+# the maintainer and the assets land here shortly after.
 name: Release
 
 on:
@@ -7,34 +8,75 @@ on:
     tags: ["v*"]
 
 jobs:
-  attach:
+  linux:
     runs-on: ubuntu-latest
     permissions:
-      # gh release upload needs write access to attach assets
       contents: write
     steps:
       - uses: actions/checkout@v7
-
       - name: Build
         run: make
-
       - name: Package
         run: |
           mkdir -p out
           tar czf "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" mygit
           sha256sum "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256"
-
       - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/attach-release
+
+  macos:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: make CXX=clang++
+      - name: Package
         run: |
-          # the release may be created moments after the tag push; give it time
-          for i in 1 2 3 4 5 6; do
-            if gh release upload "$GITHUB_REF_NAME" out/* --clobber; then
-              exit 0
-            fi
-            echo "release not ready yet (attempt $i), waiting 10s"
-            sleep 10
-          done
-          echo "release never appeared; failing"
-          exit 1
+          mkdir -p out
+          tar czf "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz" mygit
+          shasum -a 256 "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz.sha256"
+      - name: Attach to the release
+        uses: ./.github/actions/attach-release
+
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build (MinGW g++)
+        shell: bash
+        run: make CXX=g++
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out
+          zip -q "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" mygit.exe
+          sha256sum "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" > "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256"
+      - name: Attach to the release
+        uses: ./.github/actions/attach-release
+
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up NDK
+        run: |
+          curl -sL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q ndk.zip
+          echo "NDK=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
+      - name: Build (aarch64, API 26)
+        run: |
+          make CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
+               CXXFLAGS="-std=c++17 -Wall -Wextra -Wpedantic"
+      - name: Package
+        run: |
+          mkdir -p out
+          tar czf "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz" mygit
+          sha256sum "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz.sha256"
+      - name: Attach to the release
+        uses: ./.github/actions/attach-release

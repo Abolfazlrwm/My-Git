@@ -1,0 +1,19 @@
+name: 'Attach release assets'
+description: 'Uploads out/* to the GitHub release for the current tag, waiting for the release to appear'
+runs:
+  using: 'composite'
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # the release may be created moments after the tag push; give it time
+        for i in 1 2 3 4 5 6; do
+          if gh release upload "$GITHUB_REF_NAME" out/* --clobber; then
+            exit 0
+          fi
+          echo "release not ready yet (attempt $i), waiting 10s"
+          sleep 10
+        done
+        echo "release never appeared; failing"
+        exit 1
