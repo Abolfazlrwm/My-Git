@@ -10,7 +10,7 @@ as content-addressed SHA-256 objects, and supports the daily loop end to end:
 
 It is not a git replacement and it is not trying to be one — no remotes, no
 clone, no packfiles. It is a from-scratch implementation of the core ideas in
-about 1,700 lines of C++17 with no external libraries, down to the SHA-256
+about 2,000 lines of C++17 with no external libraries, down to the SHA-256
 implementation and the diff algorithm.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
