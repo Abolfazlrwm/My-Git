@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  build:
+  linux:
     strategy:
       fail-fast: false
       matrix:
@@ -14,6 +14,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
       - name: Build and test
         run: make CXX=${{ matrix.compiler }} test
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test
+        run: make CXX=clang++ test
+
+  windows-mingw:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test (MinGW g++)
+        shell: bash
+        run: make CXX=g++ test
+
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build (cl.exe)
+        # compile check only: the test suite runs on the other platforms
+        run: cl /nologo /std:c++17 /EHsc /W4 /D_CRT_SECURE_NO_WARNINGS /Iinclude src\*.cpp /Fe:mygit.exe
+      - name: Smoke run
+        shell: bash
+        run: ./mygit.exe version
