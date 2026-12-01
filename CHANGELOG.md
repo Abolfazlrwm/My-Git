@@ -4,6 +4,45 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.3.0] - 2026-12-01
+
+### Added
+
+- Branches: `mygit branch [name]`, `branch -d`/`-D`, and `checkout <branch>`.
+  HEAD is symbolic now (`ref: refs/heads/master`), so commits land on a ref
+  instead of rewriting HEAD, and `status` reports the real branch instead of
+  a hardcoded `master`.
+- Fast-forward `merge`: the current branch slides up to another branch's tip
+  when that is a descendant. Diverged histories are refused loudly — there
+  is no three-way merge to fake.
+- Lightweight tags: `mygit tag <name> [<hash>]`; `checkout` and `show`
+  resolve tag names.
+- `restore <file>`: discard unstaged edits by rewriting the file from HEAD.
+- A real `rm <file>`: deletes the file and stages the deletion (visible
+  under "Changes to be committed"), refusing when the file differs from the
+  index. `rm --cached` keeps its old meaning.
+- `.mygitignore`: one pattern per line, `*`/`?` globs, comments, directory
+  patterns with a trailing `/`. Ignored paths cannot be staged and are
+  hidden from `status`.
+- `status` now lists untracked files — a walk of the working tree minus
+  tracked, staged and ignored paths.
+- Checkout guards unstaged work: switching to a branch, tag or commit with
+  dirty tracked files refuses instead of overwriting them.
+- Colors for `log`, `status`, `diff` and the commit line, emitted only when
+  stdout is a terminal; `MYGIT_COLOR=always|never` overrides the detection.
+- Release builds for four platforms: linux-x86_64, windows-x86_64 (MinGW),
+  macos-arm64 and android-arm64 (NDK, API 26), each with a sha256 checksum.
+- MSVC joins CI as a compile check; the suite now also runs on macOS and
+  MinGW, with the sha256 helper falling back to `shasum`/`openssl` there.
+
+### Changed
+
+- HEAD files written by 1.2 (a bare commit id) still work: they read as a
+  detached HEAD, and `branch` + `checkout` re-attaches from there. New
+  repositories start with `ref: refs/heads/master`.
+- `checkout <hash>` from a branch no longer moves the branch; it detaches,
+  like git. Previously the only branch implicitly slid back in time.
+
 ## [1.2.0] - 2026-11-25
 
 ### Added

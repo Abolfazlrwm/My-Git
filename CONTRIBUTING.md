@@ -18,26 +18,31 @@ rules that keep it healthy. Please read this before opening a pull request.
 
 ## Project setup & checks
 
-This project builds with a plain `g++` invocation — no CMake needed:
+The build is a plain make invocation, or one g++ line if you prefer:
 
 ```bash
-# build
-g++ src/*.cpp -I include -o mygit
+make            # incremental build into build/
+make test       # build + the end-to-end suite in scripts/test.sh
+make clean
 
-# smoke test
-./mygit help
+# equivalent one-liner
+g++ -std=c++17 -Wall -Wextra -Wpedantic src/*.cpp -I include -o mygit && bash scripts/test.sh ./mygit
 ```
 
-There is no automated test suite yet; if you add one (any framework or a
-simple shell script), wire it into `.github/workflows/ci.yml` — that is a
-very welcome first contribution.
+`scripts/test.sh` is the contract: 79 end-to-end checks that run in a
+throwaway directory, no framework involved. New commands or changed
+behavior need checks there — CI runs the same script with gcc, clang,
+MinGW and an MSVC compile check, so what passes locally is what gates
+the merge.
 
 ## Ground rules
 
 - Keep the public behavior stable unless the issue explicitly calls for a change.
 - Match the existing code style; don't mix reformatting with functional changes.
 - Write commit messages in the imperative mood, e.g. `fix: handle empty payload`.
-- New dependencies need a justification in the PR description.
+- New dependencies need a justification in the PR description — the
+  zero-dependency promise is a feature, not an accident.
+- Release artifacts are built by CI from a `v*` tag; don't commit binaries.
 
 ## Reporting bugs
 
