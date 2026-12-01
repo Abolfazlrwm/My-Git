@@ -20,7 +20,9 @@ jobs:
         run: |
           mkdir -p out
           tar czf "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" mygit
-          sha256sum "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256"
+          # checksum files name the bare filename, so `sha256sum -c` works
+          # straight in the download directory
+          (cd out && sha256sum "mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > "mygit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256")
       - name: Attach to the release
         uses: ./.github/actions/attach-release
 
@@ -36,7 +38,7 @@ jobs:
         run: |
           mkdir -p out
           tar czf "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz" mygit
-          shasum -a 256 "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz.sha256"
+          (cd out && shasum -a 256 "mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz" > "mygit-${GITHUB_REF_NAME}-macos-arm64.tar.gz.sha256")
       - name: Attach to the release
         uses: ./.github/actions/attach-release
 
@@ -58,7 +60,7 @@ jobs:
       - name: Checksum
         shell: bash
         run: |
-          sha256sum "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" > "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256"
+          (cd out && sha256sum "mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" > "mygit-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256")
       - name: Attach to the release
         uses: ./.github/actions/attach-release
 
@@ -74,13 +76,18 @@ jobs:
           unzip -q ndk.zip
           echo "NDK=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
       - name: Build (aarch64, API 26)
+        # -static-libstdc++ folds the C++ runtime into the binary; without
+        # it the executable wants libc++_shared.so, which stock Android and
+        # a fresh Termux install do not provide. What remains is bionic
+        # (libc/libm/libdl), present on every Android 8.0+ device.
         run: |
           make CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
-               CXXFLAGS="-std=c++17 -Wall -Wextra -Wpedantic"
+               CXXFLAGS="-std=c++17 -Wall -Wextra -Wpedantic" \
+               LDFLAGS="-static-libstdc++"
       - name: Package
         run: |
           mkdir -p out
           tar czf "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz" mygit
-          sha256sum "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz" > "out/mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz.sha256"
+          (cd out && sha256sum "mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz" > "mygit-${GITHUB_REF_NAME}-android-arm64.tar.gz.sha256")
       - name: Attach to the release
         uses: ./.github/actions/attach-release

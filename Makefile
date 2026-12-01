@@ -1,5 +1,6 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic
+LDFLAGS  ?=
 BUILD    := build
 BIN      := mygit
 
@@ -8,7 +9,7 @@ OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
 HDRS := $(wildcard include/*.hpp)
 
 $(BIN): $(OBJS)
-	$(CXX) $(CXXFLAGS) $^ -o $@
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
 
 $(BUILD)/%.o: src/%.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) -I include -c $< -o $@
