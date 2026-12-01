@@ -4,14 +4,14 @@
 
 MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
-as content-addressed SHA-256 objects, and has just enough commands to track
-the history of a project: `init`, `add`, `commit`, `log`, `diff`, `show`,
-`checkout`, `status`.
+as content-addressed SHA-256 objects, and supports the daily loop end to end:
+`init`, `add`, `commit`, `log`, `diff`, `status`, `branch`, `merge`, `tag`,
+`checkout`, `show`, `restore`, `rm`.
 
-It is not a git replacement and it is not trying to be one — no branches, no
-remotes, no merge. It is a from-scratch implementation of the core ideas in
-about 900 lines of C++17 with no external libraries, down to the SHA-256
-implementation.
+It is not a git replacement and it is not trying to be one — no remotes, no
+clone, no packfiles. It is a from-scratch implementation of the core ideas in
+about 1,700 lines of C++17 with no external libraries, down to the SHA-256
+implementation and the diff algorithm.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
 
@@ -31,9 +31,10 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic src/*.cpp -I include -o mygit
 ```
 
 Any compiler with C++17 support works — `<filesystem>` is the only "modern"
-requirement. I develop and test on Linux with GCC and clang; there is a
-small `#ifdef` for Windows (`_mkdir`), but I honestly don't test that path
-often.
+requirement. CI builds and tests it with gcc and clang on Linux, clang on
+macOS, MinGW g++ and MSVC on Windows, and cross-compiles an arm64 Android
+binary with the NDK. Prebuilt binaries for all four land on every release
+page.
 
 ## Usage
 
@@ -58,21 +59,20 @@ $ mygit log --oneline
 * 12d9757 handle empty args
 * c85abbe first snapshot
 
-$ mygit show HEAD
-commit 12d9757631ed7ec52a3edc6d8aaf7fc213502ddd114b344d214cbd034a816b57
-parent c85abbee7bf77fb160db92b4f8c1ebf5e9c1ddfc95bd94f533bede1c698645be
-Date:    Wed Nov 25 07:09:31 2026
-Message: handle empty args
-Files:
-  README.md                   56 bytes
-  app.cpp                     25 bytes
+# branch off, experiment, come back
+$ mygit branch json-support
+$ mygit checkout json-support
+Switched to branch 'json-support'
+...work, commit, work, commit...
+$ mygit checkout master
+$ mygit merge json-support
+Fast-forward
+  12d9757 -> 9be11c0 (json-support)
 
-$ mygit checkout c85abbe               # short or full hash, or HEAD
-HEAD is now at c85abbe (2 files restored)
-
+$ mygit tag v0.1
 $ mygit status
 On branch master
-nothing to commit (stage files with 'mygit add')
+nothing to commit, working tree clean
 ```
 
 `mygit help` prints the full command list.
@@ -82,15 +82,24 @@ nothing to commit (stage files with 'mygit add')
 | Command | What it does |
 | --- | --- |
 | `init` | create `.mygit/` in the current directory |
-| `add <file>...` | stage one or more files |
+| `add <file>...` | stage one or more files (`.mygitignore` respected) |
 | `commit -m <msg>` | snapshot the staging area |
 | `log [--oneline]` | walk the commit chain, newest first |
 | `diff [--staged]` | line diff: tree vs index, or index vs HEAD |
-| `show <hash>` | inspect one commit, with file sizes |
-| `checkout <hash>` | restore the tree of a past commit (short hashes and `HEAD` OK) |
-| `status` | staged changes vs. last commit, plus unstaged edits |
-| `rm --cached <file>...` | unstage files, keep them on disk |
+| `status` | staged, unstaged and untracked changes |
+| `branch [name]` | list branches, or create one; `-d`/`-D` delete |
+| `checkout <name>` | switch to a branch or tag, or detach at a commit |
+| `merge <branch>` | fast-forward the current branch (diverged histories are refused) |
+| `tag [name [hash]]` | list tags, or tag a commit |
+| `restore <file>` | discard unstaged edits, back to HEAD's content |
+| `rm [--cached] <file>` | remove a file, staging the deletion |
+| `show <hash|tag>` | inspect one commit, with file sizes |
 | `version` | print the version |
+
+Checkout refuses to run over unstaged changes, `rm` refuses when the file
+differs from the index, and `merge` only moves a branch forward — the tool
+would rather stop than quietly destroy work. Colors appear when stdout is a
+terminal and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
 
 ## How it works
 
@@ -98,10 +107,12 @@ Everything lives inside `.mygit/`, all of it plain text:
 
 ```
 .mygit/
-├── objects/   # file contents, named by their SHA-256
-├── commits/   # one text file per commit
-├── index      # staging area: path -> object hash
-└── HEAD       # id of the current commit
+├── objects/     # file contents, named by their SHA-256
+├── commits/     # one text file per commit
+├── refs/heads/  # one file per branch, holding its tip commit id
+├── tags/        # one file per tag, holding the tagged commit id
+├── index        # staging area: path -> object hash
+└── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ```
 
 - **Object store.** `add` writes a file's bytes to `objects/` under the
@@ -113,9 +124,19 @@ Everything lives inside `.mygit/`, all of it plain text:
   and the list of files it snapshots. The commit id is a SHA-256 of the
   parent, message, timestamp and contents, so committing the exact same
   snapshot twice collapses onto the same id instead of duplicating history.
+- **Refs.** A branch is a one-line file naming its tip commit. HEAD usually
+  contains `ref: refs/heads/master`; checking out a hash or a tag writes the
+  id straight into HEAD instead (detached), which is what the branch
+  protections hinge on: commits land on the ref, detaches don't move it.
+- **Merge.** Fast-forward only: if the current branch is an ancestor of the
+  target, its ref simply slides up to the target tip after the tree is
+  rewritten. When the histories diverged, there is no merge commit to
+  invent, so the command stops and says so.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
-  tree stays faithful to what was actually committed.
+  tree stays faithful to what was actually committed. Repositories created
+  before 1.3 (a bare commit id in HEAD) still work — they read as a
+  detached HEAD.
 
 After a few commits, open `.mygit/` in an editor — everything is readable.
 The full formats are documented in [docs/INTERNALS.md](docs/INTERNALS.md),
@@ -125,22 +146,25 @@ including the history of the hash function across releases.
 
 Saying this up front, since it is a learning project:
 
-- One implicit branch (`master`). No branches, no merge, no remotes.
-- `diff` shows whole files, no hunk collapsing (`@@` headers), no color.
+- Merge is fast-forward only. Diverged branches refuse to merge rather than
+  fake a three-way merge the object model can't represent yet.
+- No remotes: no clone, push, pull. Everything is a single local repository.
+- `diff` shows whole files, no hunk collapsing (`@@` headers).
 - Commit ids include a `ctime()` timestamp: two commits in the same second
   with identical content and message would collapse into one id.
-- There is no stash. `checkout` overwrites tracked files, so uncommitted
-  edits to them are gone.
+- There is no stash. `checkout` protects unstaged changes by refusing, but
+  a stash command would be friendlier.
 - Empty directories are never tracked; the index only knows files.
 - The diff and index tables are in-memory; huge files will hurt.
 
 Things I'd like to get to eventually live in the
-[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — branch
-support being the big one.
+[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — hunk headers
+and a real three-way merge being the big ones.
 
 ## Shell completion
 
-`completion/mygit.bash` adds tab completion for commands and flags:
+`completion/mygit.bash` adds tab completion for commands, flags and local
+branch names:
 
 ```bash
 source completion/mygit.bash   # or drop it into
@@ -149,12 +173,13 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 36 end-to-end checks in a throwaway directory — the
-happy path (init, add, commit, diff, show, log, checkout) plus the error
-paths (double init, missing files, unknown hashes, committing with nothing
-staged, plain `rm`). One check computes the expected SHA-256 with
-coreutils `sha256sum` and verifies the object store actually named the
-object that way:
+`scripts/test.sh` runs 79 end-to-end checks in a throwaway directory — the
+happy path (init, add, commit, diff, show, log, branch, merge, tag,
+restore, checkout) plus the error paths (double init, missing files,
+unknown hashes, dirty checkouts, diverged merges, forced deletions). One
+check computes the expected SHA-256 independently of the tool (coreutils
+`sha256sum`, or `shasum`/`openssl` where that doesn't exist) and verifies
+the object store actually named the object that way:
 
 ```bash
 make test
@@ -162,13 +187,15 @@ make test
 g++ -std=c++17 src/*.cpp -I include -o mygit && bash scripts/test.sh ./mygit
 ```
 
-CI runs the same suite with gcc and clang on every push.
+CI runs the same suite with gcc and clang on Linux, clang on macOS, and
+MinGW g++ plus an MSVC compile check on Windows, on every push.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Small fixes, docs and test additions
 are the easiest place to start. If in doubt, open an issue first. Releases
-are tagged `v*`; CI attaches the linux binary to the release automatically.
+are tagged `v*`; CI attaches binaries for Linux, Windows, macOS and Android
+to the release automatically.
 
 ## License
 
