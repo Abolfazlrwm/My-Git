@@ -164,6 +164,90 @@ check "show resolves HEAD" "commit " "$out"
 check "show prints message" "Message: add multi" "$out"
 check "show lists files" "Files:" "$out"
 
+# ---- hunk headers -------------------------------------------------------
+# two edits far apart must land in two separate hunks with git-style
+# '@@ -a,b +c,d @@' headers, and the untouched middle must be skipped
+: > big.txt
+i=1
+while [ "$i" -le 40 ]; do
+    printf 'line%02d\n' "$i" >> big.txt
+    i=$((i + 1))
+done
+"$MYGIT" add big.txt >/dev/null
+"$MYGIT" commit -m "forty lines" >/dev/null
+awk 'NR==1{print "EDIT head"; next} NR==40{print "EDIT tail"; next} {print}' big.txt > big.txt.new
+mv big.txt.new big.txt
+out=$("$MYGIT" diff 2>&1)
+check "diff emits hunk headers" "@@ -" "$out"
+hunks=$(grep -c '^@@ ' <<<"$out"); check "far edits make two hunks" "2" "$hunks"
+check "first hunk header is exact" "@@ -1,4 +1,4 @@" "$out"
+check "second hunk header is exact" "@@ -37,4 +37,4 @@" "$out"
+middle=$(grep -c 'line20' <<<"$out"); check "unchanged middle is omitted" "0" "$middle"
+tail5=$(grep -c 'line05' <<<"$out"); check "context clipped at three lines" "0" "$tail5"
+
+# a single edit in a short file yields exactly one hunk, git-formatted
+"$MYGIT" add big.txt >/dev/null
+"$MYGIT" commit -m "edit the ends" >/dev/null
+printf 'alpha\nbravo\ncharlie\ndelta\necho\n' > small.txt
+"$MYGIT" add small.txt >/dev/null
+"$MYGIT" commit -m "five lines" >/dev/null
+awk 'NR==3{print "CHARLIE"; next} {print}' small.txt > small.txt.new
+mv small.txt.new small.txt
+out=$("$MYGIT" diff 2>&1)
+check "small file keeps one full-context hunk" "@@ -1,5 +1,5 @@" "$out"
+hunks=$(grep -c '^@@ ' <<<"$out"); check "single edit yields one hunk" "1" "$hunks"
+
+# colors are real SGR codes when MYGIT_COLOR=always, nothing in pipes
+out=$(MYGIT_COLOR=always "$MYGIT" diff 2>&1 | cat -v)
+check "colored diff paints removals red" "^[[31m-charlie" "$out"
+check "colored diff paints additions green" "^[[32m+CHARLIE" "$out"
+check "colored diff paints hunk headers cyan" "^[[36m@@" "$out"
+out=$(MYGIT_COLOR=never "$MYGIT" diff 2>&1 | cat -v)
+escapes=$(grep -c '\^\[' <<<"$out"); check "never mode prints no escapes" "0" "$escapes"
+"$MYGIT" add small.txt >/dev/null
+"$MYGIT" commit -m "shout charlie" >/dev/null
+
+# ---- timestamps and commit ids ------------------------------------------
+# the stored date is ISO-8601 with microseconds, locale independent
+out=$("$MYGIT" log 2>&1)
+ts=$(grep -m1 '^Date:' <<<"$out" | sed 's/^Date: *//')
+if [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}$ ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: commit date is ISO-8601 with microseconds"
+    echo "  got: $ts"
+fi
+
+# the issue #6 repro: two commits that share parent, message and tree used
+# to collide onto one id when both landed inside the same ctime() second.
+# A subrepo keeps the replay hermetic.
+mkdir collide && cd collide
+"$MYGIT" init >/dev/null
+echo one > f1.txt
+"$MYGIT" add f1.txt >/dev/null
+"$MYGIT" commit -m "same message" >/dev/null
+parent=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+echo two > f2.txt
+"$MYGIT" add f2.txt >/dev/null
+"$MYGIT" commit -m "same message" >/dev/null
+idA=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+"$MYGIT" checkout "$parent" >/dev/null   # detached, tree and index rewind
+echo two > f2.txt
+"$MYGIT" add f2.txt >/dev/null
+"$MYGIT" commit -m "same message" >/dev/null
+idB=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+stored=$(ls .mygit/commits | wc -l)
+check "rewound identical commits stored apart" "3" "$stored"
+if [[ "$idA" != "$idB" ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: commits with identical parent/message/tree collided on one id"
+fi
+cd ..
+rm -rf collide
+
 # rm --cached drops the entry from the index, file stays on disk
 echo "scratch" > extra.txt
 "$MYGIT" add extra.txt >/dev/null
