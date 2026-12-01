@@ -33,8 +33,9 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic src/*.cpp -I include -o mygit
 Any compiler with C++17 support works — `<filesystem>` is the only "modern"
 requirement. CI builds and tests it with gcc and clang on Linux, clang on
 macOS, MinGW g++ and MSVC on Windows, and cross-compiles an arm64 Android
-binary with the NDK. Prebuilt binaries for all four land on every release
-page.
+binary with the NDK (linked against the system bionic only, so it runs on
+stock Android 8+ and in Termux with nothing else installed). Prebuilt
+binaries for all four land on every release page.
 
 ## Usage
 
@@ -141,6 +142,18 @@ Everything lives inside `.mygit/`, all of it plain text:
 After a few commits, open `.mygit/` in an editor — everything is readable.
 The full formats are documented in [docs/INTERNALS.md](docs/INTERNALS.md),
 including the history of the hash function across releases.
+
+## Benchmarks
+
+Everyday operations are measured with a reproducible harness
+([`scripts/benchmark.py`](scripts/benchmark.py)): nine scenarios over a
+deterministic 300-file tree, five fresh repositories per scenario, medians
+reported, with the identical workload on real git as a same-machine
+reference. The short version: the daily loop runs in well under a quarter
+of a second at that size; the one structural gap is re-staging an unchanged
+tree, because every `add` re-hashes its files and rewrites the index per
+file. Methodology, full tables and honest interpretation live in
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Known limitations
 

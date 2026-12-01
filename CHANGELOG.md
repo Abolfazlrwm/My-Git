@@ -4,7 +4,28 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
-## [1.3.0] - 2026-12-01
+## [Unreleased]
+
+### Added
+
+- `scripts/benchmark.py` and [docs/BENCHMARKS.md](docs/BENCHMARKS.md): a
+  reproducible benchmark harness — nine everyday scenarios over a
+  deterministic 300-file tree, a fresh repository per run, medians
+  reported — plus the measured numbers and the same workload run against
+  git as a same-machine reference.
+
+### Fixed
+
+- Release checksum files carried an `out/` path prefix, so `sha256sum -c`
+  failed in the download directory. The release workflow writes bare
+  filenames now, and the v1.3.0 checksum assets were regenerated.
+- The android release binary linked libc++ dynamically and needed
+  `libc++_shared.so`, which stock Android and a fresh Termux install do not
+  provide. Release builds pass `-static-libstdc++` now (the Makefile gained
+  an `LDFLAGS` variable to carry it), and the v1.3.0 asset was rebuilt —
+  the binary depends on bionic (libc/libm/libdl) only.
+
+## [1.3.0] - 2026-11-30
 
 ### Added
 
