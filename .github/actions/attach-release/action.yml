@@ -7,13 +7,16 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        # the release may be created moments after the tag push; give it time
-        for i in 1 2 3 4 5 6; do
+        # the release may be created well after the tag push; v1.4.0 saw a
+        # ~3 minute lag from a network timeout, which failed all three
+        # attach jobs at 60s and needed a manual re-run. Poll for up to 5
+        # minutes instead — healthy runs still attach on the first try.
+        for i in $(seq 1 30); do
           if gh release upload "$GITHUB_REF_NAME" out/* --clobber; then
             exit 0
           fi
-          echo "release not ready yet (attempt $i), waiting 10s"
+          echo "release not ready yet (attempt $i/30), waiting 10s"
           sleep 10
         done
-        echo "release never appeared; failing"
+        echo "release never appeared after 5 minutes; failing"
         exit 1
