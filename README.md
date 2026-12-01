@@ -40,37 +40,46 @@ binaries for all four land on every release page.
 ## Usage
 
 ```bash
+
 $ mygit init
 Initialized empty MyGit repository in .mygit/
 
 $ mygit add README.md app.cpp          # one or more files
+Staged file: README.md
+Staged file: app.cpp
 $ mygit commit -m "first snapshot"
-[master c85abbe] first snapshot - 2 files, 71 bytes
+[master 45e8098] first snapshot - 2 files, 25 bytes
 
 # edit app.cpp, then look at what changed before staging it
 $ mygit diff
 diff -- app.cpp
+@@ -1 +1 @@
 -void run() {}
 +void run() { return 0; }
 
+$ mygit add app.cpp
+Staged file: app.cpp
 $ mygit commit -m "handle empty args"
-[master 12d9757] handle empty args - 2 files, 81 bytes
+[master 0e9eaeb] handle empty args - 2 files, 36 bytes
 
 $ mygit log --oneline
-* 12d9757 handle empty args
-* c85abbe first snapshot
+* 0e9eaeb handle empty args
+* 45e8098 first snapshot
 
 # branch off, experiment, come back
 $ mygit branch json-support
+Created branch 'json-support'
 $ mygit checkout json-support
 Switched to branch 'json-support'
 ...work, commit, work, commit...
 $ mygit checkout master
+Switched to branch 'master'
 $ mygit merge json-support
 Fast-forward
-  12d9757 -> 9be11c0 (json-support)
+  0e9eaeb -> 9045897 (json-support)
 
 $ mygit tag v0.1
+Created tag 'v0.1' at 9045897
 $ mygit status
 On branch master
 nothing to commit, working tree clean
@@ -86,7 +95,7 @@ nothing to commit, working tree clean
 | `add <file>...` | stage one or more files (`.mygitignore` respected) |
 | `commit -m <msg>` | snapshot the staging area |
 | `log [--oneline]` | walk the commit chain, newest first |
-| `diff [--staged]` | line diff: tree vs index, or index vs HEAD |
+| `diff [--staged]` | git-style line diff with `@@` hunk headers: tree vs index, or index vs HEAD |
 | `status` | staged, unstaged and untracked changes |
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
 | `checkout <name>` | switch to a branch or tag, or detach at a commit |
@@ -101,8 +110,9 @@ nothing to commit, working tree clean
 
 Checkout refuses to run over unstaged changes, `rm` refuses when the file
 differs from the index, and `merge` only moves a branch forward — the tool
-would rather stop than quietly destroy work. Colors appear when stdout is a
-terminal and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
+would rather stop than quietly destroy work. Diffs render git-style: cyan
+`@@` hunk headers, red removals, green additions. Colors appear when stdout
+is a terminal and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
 
 ## How it works
 
@@ -164,17 +174,17 @@ Saying this up front, since it is a learning project:
 - Merge is fast-forward only. Diverged branches refuse to merge rather than
   fake a three-way merge the object model can't represent yet.
 - No remotes: no clone, push, pull. Everything is a single local repository.
-- `diff` shows whole files, no hunk collapsing (`@@` headers).
-- Commit ids include a `ctime()` timestamp: two commits in the same second
-  with identical content and message would collapse into one id.
+- Commit ids fold in a microsecond timestamp: two commits that share
+  parent, message and tree inside the same microsecond would collapse into
+  one id — unreachable in practice, but the model allows it.
 - There is no stash. `checkout` protects unstaged changes by refusing, but
   a stash command would be friendlier.
 - Empty directories are never tracked; the index only knows files.
 - The diff and index tables are in-memory; huge files will hurt.
 
 Things I'd like to get to eventually live in the
-[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — hunk headers
-and a real three-way merge being the big ones.
+[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — a real
+three-way merge being the big one.
 
 ## Documentation
 
@@ -199,12 +209,14 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 108 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 123 end-to-end checks in a throwaway directory — the
 happy path (init, add, commit, diff, show, log, branch, merge, tag,
 restore, checkout, cat-file) plus the error paths (double init, missing
-files, unknown hashes, dirty checkouts, diverged merges, forced deletions)
-and exit-code assertions, so refusals are visible to scripts, not just
-printed. One check computes the expected SHA-256 independently of the tool
+files, unknown hashes, dirty checkouts, diverged merges, forced deletions),
+exit-code assertions, so refusals are visible to scripts, not just
+printed, and pinning tests for the diff hunk grouping, the real SGR color
+codes, the ISO commit dates and the same-second commit collision. One
+check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:
 
