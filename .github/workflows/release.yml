@@ -50,10 +50,14 @@ jobs:
         shell: bash
         run: make CXX=g++
       - name: Package
+        # git bash ships no zip binary; PowerShell's Compress-Archive does
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path mygit.exe -DestinationPath "out/mygit-${env:GITHUB_REF_NAME}-windows-x86_64.zip"
+      - name: Checksum
         shell: bash
         run: |
-          mkdir -p out
-          zip -q "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" mygit.exe
           sha256sum "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip" > "out/mygit-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256"
       - name: Attach to the release
         uses: ./.github/actions/attach-release
