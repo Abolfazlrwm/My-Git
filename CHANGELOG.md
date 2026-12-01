@@ -30,6 +30,10 @@ uses [Semantic Versioning](https://semver.org).
   (design decisions). The README links all of them from a documentation
   table, and the bash completion learns `cat-file`, `checkout -b` and
   `tag -d`.
+- `diff` groups edits into git-style hunks: `@@ -a,b +c,d @@` headers,
+  three unchanged lines of context around each edit, hunks merged when
+  their context would touch. Headers render cyan on a terminal; the
+  unchanged middle of a large file no longer floods the output.
 
 ### Changed
 
@@ -40,9 +44,18 @@ uses [Semantic Versioning](https://semver.org).
   contract. `status`, `diff` and a clean `log` still exit 0.
 - "Nothing to commit" now exits 1, matching git's convention for a
   commit with an empty or unchanged staging area.
+- Commit timestamps are stored as ISO-8601 with microsecond precision
+  (`2026-12-02 09:41:23.123456`) instead of a locale-dependent `ctime()`
+  string; `log` and `show` print the same value, and the date is now
+  locale independent and sorts naturally.
 
 ### Fixed
 
+- Two commits that shared parent, message and tree and landed inside the
+  same wall-clock second collided onto one id, the second overwriting the
+  first in `.mygit/commits/` (issue #6). The id now folds in the
+  microsecond timestamp, closing that window; the suite replays the exact
+  rewind-and-recommit scenario to pin the fix.
 - Release checksum files carried an `out/` path prefix, so `sha256sum -c`
   failed in the download directory. The release workflow writes bare
   filenames now, and the v1.3.0 checksum assets were regenerated.

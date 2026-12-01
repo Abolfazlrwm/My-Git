@@ -15,9 +15,9 @@ are part of the tree. Everything lives in seven files:
 | --- | --- | --- |
 | `src/main.cpp` | argv dispatch, exit codes, help text | ~160 |
 | `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~90 |
-| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~850 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~920 |
 | `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~400 |
-| `src/Diff.cpp` | LCS line diff used by `diff` | ~110 |
+| `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff` | ~240 |
 | `src/SHA256.cpp` | FIPS 180-4 hash, hand-rolled | ~100 |
 | `include/Term.hpp` | ANSI colors, TTY detection, `MYGIT_COLOR` override | ~50 |
 
@@ -30,7 +30,7 @@ flowchart TD
     G --> O["object store + index<br/>(MyGit.cpp)"]
     G --> R["refs, tags, merge<br/>(Refs.cpp)"]
     O --> H["hashing::sha256_hex<br/>(SHA256.cpp)"]
-    O --> D["diffing::split_view<br/>(Diff.cpp)"]
+    O --> D["diffing::hunks<br/>(Diff.cpp)"]
     O --> T
     R --> T
 

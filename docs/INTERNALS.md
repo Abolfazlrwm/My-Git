@@ -88,7 +88,7 @@ A commit is a text file in `.mygit/commits/`, named by its id:
 
 ```
 <parent id, empty for the first commit>
-<ctime timestamp>
+<ISO-8601 timestamp, microsecond precision>
 <message>
 --FILES--
 <path> <object hash>   (repeated per file)
@@ -99,9 +99,9 @@ path/hash pair)`. Consequences worth knowing:
 
 - committing the exact same snapshot twice collapses onto the same id
   instead of forking the history
-- ids include a `ctime()` string, so two commits in the same second with
-  identical trees and messages collide. Nothing guards against that yet;
-  a per-repository counter would fix it
+- ids include a microsecond timestamp, so a collision needs identical
+  parent, message and tree inside one microsecond — the window reported
+  in issue #6 was a whole second wide and is now effectively closed
 - parents form a singly-linked chain, so history is a walk, not a graph;
   a three-way merge would need a second parent field first
 
@@ -138,9 +138,12 @@ and the untracked section of `status` filters them out the same way.
 `diff` compares snapshots line-by-line over a longest-common-subsequence
 table: context lines get a space prefix, removals `-`, additions `+`.
 Unstaged mode compares the index with the working tree, `--staged`
-compares HEAD with the index. Whole files are diffed — no hunk
-collapsing, no color — and files whose line counts multiply past the
-table budget get a notice instead of a stall.
+compares HEAD with the index. Edits are grouped git-style: each hunk
+carries a `@@ -a,b +c,d @@` header, keeps three unchanged lines of
+context, and hunks merge when their context would touch. Files whose
+line counts multiply past the table budget get a notice instead of a
+stall. Colors (red removals, green additions, cyan headers) appear only
+when stdout is a terminal.
 
 ## History of the hash
 
@@ -153,6 +156,5 @@ table budget get a notice instead of a stall.
 ## Sharp edges
 
 - merge is fast-forward only; diverged branches stop with an error
-- commit ids depend on locale-dependent `ctime()` output
 - there is no author field; commits are anonymous
 - the whole index and diff tables live in memory during a command
