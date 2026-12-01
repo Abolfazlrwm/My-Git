@@ -96,40 +96,41 @@ string MyGit::resolve_target(const string &name, string &kind)
     return "";
 }
 
-void MyGit::create_branch(const string &name)
+bool MyGit::create_branch(const string &name)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
     if (!valid_ref_name(name))
     {
         cerr << "error: '" << name << "' is not a valid branch name." << endl;
-        return;
+        return false;
     }
     if (branch_exists(name))
     {
         cerr << "error: a branch named '" << name << "' already exists." << endl;
-        return;
+        return false;
     }
     string head = get_head_commit_hash();
     if (head.empty())
     {
         cerr << "error: cannot create branch '" << name
              << "': no commits yet." << endl;
-        return;
+        return false;
     }
     write_file(ref_path(name), head);
     cout << "Created branch '" << name << "'" << endl;
+    return true;
 }
 
-void MyGit::list_branches()
+bool MyGit::list_branches()
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     string current = current_branch();
@@ -145,7 +146,7 @@ void MyGit::list_branches()
         string h = get_head_commit_hash();
         cout << "* (HEAD detached at " << (h.size() > 7 ? h.substr(0, 7) : h)
              << ")" << endl;
-        return;
+        return true;
     }
 
     for (const string &name : names)
@@ -155,6 +156,7 @@ void MyGit::list_branches()
         else
             cout << "  " << name << endl;
     }
+    return true;
 }
 
 bool MyGit::delete_branch(const string &name, bool force)
@@ -272,22 +274,22 @@ bool MyGit::merge(const string &name)
     return true;
 }
 
-void MyGit::create_tag(const string &name, const string &hash)
+bool MyGit::create_tag(const string &name, const string &hash)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
     if (!valid_ref_name(name))
     {
         cerr << "error: '" << name << "' is not a valid tag name." << endl;
-        return;
+        return false;
     }
     if (tag_exists(name))
     {
         cerr << "error: tag '" << name << "' already exists." << endl;
-        return;
+        return false;
     }
 
     string resolved = hash.empty() ? get_head_commit_hash() : resolve_commit(hash);
@@ -295,18 +297,71 @@ void MyGit::create_tag(const string &name, const string &hash)
     {
         cerr << "error: commit '" << (hash.empty() ? "HEAD" : hash)
              << "' not found." << endl;
-        return;
+        return false;
     }
     write_file(tags_dir + "/" + name, resolved);
     cout << "Created tag '" << name << "' at " << resolved.substr(0, 7) << endl;
+    return true;
 }
 
-void MyGit::list_tags()
+bool MyGit::delete_tag(const string &name)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
+    }
+    if (!tag_exists(name))
+    {
+        cerr << "error: tag '" << name << "' not found." << endl;
+        return false;
+    }
+
+    string tip = read_file(tags_dir + "/" + name);
+    error_code ec;
+    fs::remove(tags_dir + "/" + name, ec);
+    cout << "Deleted tag '" << name << "' (was "
+         << (tip.size() > 7 ? tip.substr(0, 7) : tip) << ")" << endl;
+    return true;
+}
+
+// 'checkout -b <name>': the working tree is left untouched (the new branch
+// starts at the same snapshot), so unlike checkout this carries unstaged
+// edits over instead of refusing them - the same trade git makes.
+bool MyGit::checkout_new_branch(const string &name)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return false;
+    }
+    if (!valid_ref_name(name))
+    {
+        cerr << "error: '" << name << "' is not a valid branch name." << endl;
+        return false;
+    }
+    if (branch_exists(name))
+    {
+        cerr << "error: a branch named '" << name << "' already exists." << endl;
+        return false;
+    }
+
+    string head = get_head_commit_hash();
+    if (!head.empty())
+        write_file(ref_path(name), head);
+    // an unborn HEAD just re-points the symbolic ref; the first commit
+    // lands on the new branch, same as git
+    write_file(head_file, "ref: refs/heads/" + name);
+    cout << "Switched to a new branch '" << name << "'" << endl;
+    return true;
+}
+
+bool MyGit::list_tags()
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return false;
     }
 
     vector<string> names;
@@ -318,11 +373,12 @@ void MyGit::list_tags()
     if (names.empty())
     {
         cout << "No tags yet." << endl;
-        return;
+        return true;
     }
     for (const string &name : names)
     {
         string h = read_file(tags_dir + "/" + name);
         cout << name << " " << h.substr(0, 7) << endl;
     }
+    return true;
 }
