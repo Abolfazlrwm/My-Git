@@ -311,7 +311,7 @@ string MyGit::get_current_time()
     using namespace std::chrono;
     const auto now_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     const time_t secs = static_cast<time_t>(now_us / 1000000);
-    // unsigned keeps the format warning-free: the value is always < 1e6
+    // unsigned keeps the %u conversion range explicit: the value is always < 1e6
     const unsigned sub = static_cast<unsigned>(now_us % 1000000);
 
     tm tmv;
@@ -321,7 +321,8 @@ string MyGit::get_current_time()
     localtime_r(&secs, &tmv);
 #endif
 
-    char buf[40];
+    // 96 bytes: the theoretical worst case gcc warns about (83 bytes) fits
+    char buf[96];
     snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%06u",
              tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
              tmv.tm_hour, tmv.tm_min, tmv.tm_sec, sub);
