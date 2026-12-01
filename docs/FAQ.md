@@ -1,0 +1,134 @@
+# FAQ
+
+Short answers to questions this project actually gets asked. For deeper
+material: [ARCHITECTURE.md](ARCHITECTURE.md) for the code,
+[INTERNALS.md](INTERNALS.md) for the disk formats,
+[CONFIGURATION.md](CONFIGURATION.md) for the knobs,
+[BENCHMARKS.md](BENCHMARKS.md) for numbers.
+
+## Is MyGit a git replacement?
+
+No, and it is not trying to be. It implements the daily core loop —
+init/add/commit/log/diff/status, branches, fast-forward merges, tags,
+checkout — from scratch, in about 2,000 lines of dependency-free C++17.
+No remotes, no clone, no packfiles, no zlib. The goal is understanding
+how a VCS works, which means owning every layer: the SHA-256
+implementation, the content-addressed store, the diff algorithm.
+
+## Can real git read a MyGit repository?
+
+No. The formats look similar in spirit (content-addressed objects, an
+index, refs) but they are deliberately different: objects are stored
+uncompressed and keyed by raw SHA-256, commit records are plain-text
+line files, and the repository root is `.mygit/`, not `.git/`. The two
+tools can be used *in the same working directory* without interfering —
+they simply ignore each other's metadata — but neither understands the
+other's history.
+
+## Why SHA-256 instead of git's SHA-1?
+
+Three reasons. First, SHA-1 is deprecated for content identification
+(SHA-1 collision attacks are practical since 2017; git itself has moved
+to SHA-256 support). Second, writing a hash function from scratch is part
+of the learning exercise — FIPS 180-4 is precise enough to implement
+blind, and the test suite validates every object name against the system
+`sha256sum`, so a silent regression cannot pass CI. Third, 64 hex
+characters give comfortable prefix resolution: the first 7–10 characters
+are unambiguous in any realistic repository size.
+
+## Why are objects stored uncompressed?
+
+Scale. Git adds zlib and packfiles because a kernel-sized history
+justifies the complexity; MyGit's target workload is small trees where a
+plain file per object is faster to implement, trivially debuggable
+(`cat-file` shows raw bytes) and deductible at a glance. Compression is
+the first thing to reach for if the store ever becomes the bottleneck —
+the benchmark harness in `scripts/benchmark.py` exists exactly to notice
+that moment. Note the store is deduplicated regardless: identical content
+is written once, because the file name *is* the hash of the content.
+
+## Why is merge fast-forward only?
+
+Because a merge commit needs a two-parent object model, and the current
+commit record has exactly one `parent_id` field. The honest options were
+to fake three-way merges with the existing model or to refuse loudly;
+refusing keeps the tool trustworthy. Diverged branches produce an error
+with exit code 1, never a surprise merge. If you hit this, the work is
+not lost: the branches are intact, and the fast-forward path is still
+available from the correct side. Real three-way merge is the largest
+open item on the roadmap.
+
+## Why does `checkout` refuse when the tree is dirty, but `checkout -b` does not?
+
+`checkout` rewrites files; refusing is cheaper than stashing and the
+error tells you what to do (`commit or 'mygit restore' them first`).
+`checkout -b` writes no files at all — it creates a ref at HEAD and
+re-points the symbolic HEAD — so there is nothing to lose, and unstaged
+edits ride along to the new branch, the same trade git makes.
+
+## How do I use the Android build?
+
+Grab `mygit-vX.Y.Z-android-arm64.tar.gz` from a release page, unpack it,
+and push the binary to a device or Termux installation:
+
+```bash
+tar xzf mygit-vX.Y.Z-android-arm64.tar.gz
+adb push mygit /data/local/tmp/ && adb shell chmod +x /data/local/tmp/mygit
+# or in Termux over adb: cp into ~/bin
+```
+
+The release binary links against bionic (`libc.so`, `libm.so`,
+`libdl.so`) only — the C++ runtime is folded in with
+`-static-libstdc++` — so it runs on stock Android 8.0+ with nothing
+installed. You can verify: `readelf -d mygit` must list no
+`libc++_shared.so`.
+
+## What is the difference between `restore`, `checkout` and `rm`?
+
+- `restore <file>` — discard **unstaged** edits to one file, back to the
+  HEAD content. The index is untouched.
+- `checkout <target>` — move the whole working tree (and HEAD) to a
+  branch, tag or commit. Refuses when unstaged changes would be lost.
+- `rm [--cached] <file>` — remove a tracked file. Bare `rm` deletes it
+  from disk **and** stages the deletion (commit it to record the
+  removal); `rm --cached` only forgets the index entry, the file stays
+  on disk as untracked.
+
+## Does it track subdirectories?
+
+Yes — `mygit add src/main.cpp` stores the relative path verbatim in the
+index and restores it under `src/` on checkout. Empty directories are
+invisible (there is no directory model, only files), and `.mygitignore`
+patterns work on both components and rooted paths (see
+[CONFIGURATION.md](CONFIGURATION.md)).
+
+## Are filenames with spaces supported?
+
+Not safely. The index is one `path hash` pair per line, whitespace is
+the separator, so a path containing a space is silently mis-parsed. This
+is a documented limitation, not a bug to work around by quoting — fixing
+it means changing the index format (and writing a migration), which is
+on the roadmap rather than in a patch.
+
+## Is it fast?
+
+Fast enough for its size class. `log` is within ~30% of git; the
+content-rehashing design (`add`, `status`, `checkout`) is 3–5x slower
+than git's stat-cached index by design. The exact numbers, workload and
+methodology are in [BENCHMARKS.md](BENCHMARKS.md), and the harness is
+reproducible on your machine.
+
+## Where is the configuration file?
+
+There isn't one, on purpose. The entire configuration surface is two
+things — the `MYGIT_COLOR` environment variable and the `.mygitignore`
+file — both documented in [CONFIGURATION.md](CONFIGURATION.md).
+Repository paths are compile-time constants in `MyGit.hpp` for anyone
+who genuinely wants to rename `.mygit/`.
+
+## How do I report a bug?
+
+Open an issue with the bug template (`.github/ISSUE_TEMPLATE/`): command
+run, expected vs actual, output with `MYGIT_COLOR=never`, and platform.
+Even better: add a failing case to `scripts/test.sh` and link the PR —
+that is usually a one-line reproduction given the suite's conventions.

@@ -1,0 +1,149 @@
+# Architecture
+
+This document explains how the code is organized and how a command travels
+through it. The companion documents cover the other halves of the story:
+[INTERNALS.md](INTERNALS.md) describes the on-disk formats, and
+[FAQ.md](FAQ.md) explains the decisions behind them.
+
+## The shape of the program
+
+MyGit is deliberately a *library-less* C++17 program: no libgit2, no zlib,
+no bundled dependency — the SHA-256 implementation and the diff algorithm
+are part of the tree. Everything lives in seven files:
+
+| File | Responsibility | ~LOC |
+| --- | --- | --- |
+| `src/main.cpp` | argv dispatch, exit codes, help text | ~160 |
+| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~90 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~850 |
+| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~400 |
+| `src/Diff.cpp` | LCS line diff used by `diff` | ~110 |
+| `src/SHA256.cpp` | FIPS 180-4 hash, hand-rolled | ~100 |
+| `include/Term.hpp` | ANSI colors, TTY detection, `MYGIT_COLOR` override | ~50 |
+
+The dependency direction is one-way:
+
+```mermaid
+flowchart TD
+    M["main.cpp<br/>argv dispatch + exit codes"] --> G["MyGit class<br/>(MyGit.hpp)"]
+    M --> T["term namespace<br/>(Term.hpp)"]
+    G --> O["object store + index<br/>(MyGit.cpp)"]
+    G --> R["refs, tags, merge<br/>(Refs.cpp)"]
+    O --> H["hashing::sha256_hex<br/>(SHA256.cpp)"]
+    O --> D["diffing::split_view<br/>(Diff.cpp)"]
+    O --> T
+    R --> T
+
+    classDef cli fill:#1a1b26,color:#e8e8e8,stroke:#555
+    classDef core fill:#e8e8e8,color:#1a1b26,stroke:#999
+    class M cli
+    class G,O,R core
+```
+
+`main.cpp` is the only file that knows about `argc`/`argv`; the `MyGit`
+class never parses flags. It receives an already-extracted argument
+(`checkout_new_branch(name)`, not `checkout(["-b", name])`) and returns a
+`bool`, which is the whole contract for the process exit code: `0` on
+success, `1` on any refusal. A shell script should be able to trust
+`mygit checkout missing-branch` to fail loudly.
+
+## Three views of one repository
+
+Everything MyGit knows lives inside `.mygit/` (see
+[INTERNALS.md](INTERNALS.md) for the exact bytes). The code manipulates
+that directory through three in-memory views, and almost every command is
+a small combination of them:
+
+1. **The object store** — `.mygit/objects/`, one file per unique file
+   content, named by its SHA-256. Content-addressing means the store is
+   append-only and naturally deduplicated: `add` hashes the bytes and
+   writes the object only when it is not already there.
+2. **The index** — one `path hash` map in memory, loaded from
+   `.mygit/index` on demand. It is the staging area; a commit is
+   literally "persist this map as a commit object".
+3. **The ref graph** — commits form a parent chain; branches and tags are
+   flat files pointing at commit ids, and `HEAD` is either symbolic
+   (`ref: refs/heads/master`) or detached (a raw id).
+
+```mermaid
+flowchart LR
+    WT["working tree<br/>(your files)"] --"add"--> IX["index<br/>.mygit/index"]
+    IX --"commit"--> C["commit object<br/>.mygit/commits/&lt;id&gt;"]
+    C --"parent_id"--> C
+    C --"file bytes"--> O["object store<br/>.mygit/objects/&lt;sha256&gt;"]
+    B["branches<br/>refs/heads/*"] --"tip id"--> C
+    T["tags<br/>tags/*"] --"tagged id"--> C
+    H["HEAD"] --"symbolic"--> B
+    H --"detached: raw id"--> C
+    C --"checkout / restore"--> WT
+```
+
+## How a commit happens
+
+`mygit commit -m "msg"` is the fullest walk through the layers:
+
+1. `main.cpp` strips `-m` and hands the message to `MyGit::commit()`.
+2. The index is loaded. An empty index, or one identical to the parent's
+   snapshot, refuses with exit 1 — like git, an empty commit needs a
+   reason.
+3. The commit id is computed as the SHA-256 of `parent_id + message +
+   timestamp + every path/hash pair`. This is why identical snapshots
+   collapse to one id, and why the id authenticates the whole history
+   beneath it.
+4. The commit record (parent, timestamp, message, `--FILES--`, then the
+   path→hash map) is written to `.mygit/commits/<id>`.
+5. The current ref moves: `update_head()` writes the id either to
+   `refs/heads/<branch>` (attached HEAD) or into `HEAD` itself (detached).
+6. The index is re-saved to match the snapshot, like git.
+
+## How checkout and merge stay safe
+
+`checkout` rewrites the working tree, so it guards first:
+
+- `working_tree_dirty()` — any tracked file whose bytes no longer hash to
+  its index entry blocks the switch. Refusing is cheaper than stash.
+- `restore_tree()` then removes files tracked now but absent from the
+  target snapshot (so switching away from a branch hides its files), and
+  writes every target file from the object store.
+
+`checkout -b` skips the dirty-tree guard on purpose: it never touches a
+file, it only creates a ref at HEAD and re-points the symbolic HEAD, so
+unstaged edits ride along — the same trade git makes.
+
+`merge` is fast-forward only, by design (see [FAQ](FAQ.md)). It walks the
+parent chain with `is_ancestor()` in both directions: already-contained
+targets are a no-op, diverged histories are refused loudly, and a genuine
+fast-forward reuses the exact checkout code path (`restore_tree` +
+`update_head`) so both commands stay consistent.
+
+## Conventions worth keeping
+
+- **Errors go to `stderr`, progress goes to `stdout`.** Tests grep both
+  via `2>&1`, but scripts that pipe output get clean streams.
+- **Refusals beat recoveries.** Where git offers a stash or a three-way
+  merge, MyGit refuses and says what to do next
+  (`commit or 'mygit restore' them first`). For a learning tool, the
+  refusal is the lesson.
+- **Every new command needs a failing-path exit code.** The `bool` return
+  is not ceremonial; `scripts/test.sh` asserts nonzero exits for each
+  rejection, so a silent `return true` on an error path fails CI.
+- **One object model, two consumers.** `cat-file` dumps a commit record
+  or an object byte-for-byte, which keeps the docs honest: anything
+  INTERNALS.md claims about the store can be checked with the binary
+  itself.
+
+## Adding a command, at a glance
+
+`cat-file` (v1.4) is the smallest recent example of the pattern:
+
+1. Declare `bool cat_file(const std::string &hash);` in `MyGit.hpp`.
+2. Implement it in `src/MyGit.cpp` (or `src/Refs.cpp` if it touches
+   refs/tags): repo check, resolve the argument, print, `return false`
+   on every refusal path.
+3. Wire one `else if` in `main.cpp`, assigning to `ok`.
+4. Add the line to `print_help()`, the README command table, and the
+   bash completion list.
+5. Add passing **and failing** cases to `scripts/test.sh`.
+
+[DEVELOPMENT.md](DEVELOPMENT.md) walks through the same steps in detail,
+including the release checklist.

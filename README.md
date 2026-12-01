@@ -90,8 +90,10 @@ nothing to commit, working tree clean
 | `status` | staged, unstaged and untracked changes |
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
 | `checkout <name>` | switch to a branch or tag, or detach at a commit |
+| `checkout -b <name>` | create a branch at HEAD and switch to it in one step |
 | `merge <branch>` | fast-forward the current branch (diverged histories are refused) |
-| `tag [name [hash]]` | list tags, or tag a commit |
+| `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
+| `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
 | `rm [--cached] <file>` | remove a file, staging the deletion |
 | `show <hash|tag>` | inspect one commit, with file sizes |
@@ -174,6 +176,17 @@ Things I'd like to get to eventually live in the
 [open issues](https://github.com/Abolfazlrwm/My-Git/issues) — hunk headers
 and a real three-way merge being the big ones.
 
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the code is organized, command flows, Mermaid diagrams |
+| [docs/INTERNALS.md](docs/INTERNALS.md) | the exact on-disk formats of `.mygit/` |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | build, test conventions, adding a command, release process |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | `MYGIT_COLOR`, `.mygitignore` syntax, completion |
+| [docs/FAQ.md](docs/FAQ.md) | design decisions and common questions |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | measured numbers against git, methodology |
+
 ## Shell completion
 
 `completion/mygit.bash` adds tab completion for commands, flags and local
@@ -186,13 +199,14 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 79 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 108 end-to-end checks in a throwaway directory — the
 happy path (init, add, commit, diff, show, log, branch, merge, tag,
-restore, checkout) plus the error paths (double init, missing files,
-unknown hashes, dirty checkouts, diverged merges, forced deletions). One
-check computes the expected SHA-256 independently of the tool (coreutils
-`sha256sum`, or `shasum`/`openssl` where that doesn't exist) and verifies
-the object store actually named the object that way:
+restore, checkout, cat-file) plus the error paths (double init, missing
+files, unknown hashes, dirty checkouts, diverged merges, forced deletions)
+and exit-code assertions, so refusals are visible to scripts, not just
+printed. One check computes the expected SHA-256 independently of the tool
+(coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
+verifies the object store actually named the object that way:
 
 ```bash
 make test
