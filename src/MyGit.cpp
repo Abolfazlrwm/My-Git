@@ -9,6 +9,7 @@
 #include <sstream>
 #include <cstdio>
 #include <ctime>
+#include <chrono>
 #include <set>
 #include <sys/stat.h>
 #include <filesystem>
@@ -138,8 +139,9 @@ bool MyGit::commit(const string &message)
     c.timestamp = get_current_time();
     c.files = index;
 
-    // the id covers the parent, the message, the time and the exact
-    // content being committed, so identical snapshots collapse to one id
+    // the id covers the parent, the message, the microsecond timestamp and
+    // the exact content being committed, so identical snapshots collapse
+    // to one id
     stringstream ss;
     ss << c.parent_id << c.message << c.timestamp;
     for (auto const &item : c.files)
@@ -302,11 +304,28 @@ string MyGit::hash_content(const string &content)
 
 string MyGit::get_current_time()
 {
-    time_t now = time(0);
-    string dt = ctime(&now);
-    if (!dt.empty())
-        dt.pop_back();
-    return dt;
+    // ISO-8601 with microseconds, locale independent and naturally sorted.
+    // ctime() resolved to whole seconds, which let two commits that share
+    // parent, message and tree land on one id inside the same second;
+    // the finer clock closes that window (issue #6).
+    using namespace std::chrono;
+    const auto now_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    const time_t secs = static_cast<time_t>(now_us / 1000000);
+    // unsigned keeps the format warning-free: the value is always < 1e6
+    const unsigned sub = static_cast<unsigned>(now_us % 1000000);
+
+    tm tmv;
+#ifdef _WIN32
+    localtime_s(&tmv, &secs);
+#else
+    localtime_r(&secs, &tmv);
+#endif
+
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%06u",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec, sub);
+    return buf;
 }
 
 string MyGit::read_file(const string &path)
@@ -586,15 +605,19 @@ bool MyGit::diff(bool staged)
         cout << term::reset() << endl;
 
         // colors are applied here rather than baked into the diff, so the
-        // unified() helper stays usable as plain data
-        for (const string &line : diffing::split_view(old_text, new_text))
+        // diffing helpers stay usable as plain data
+        for (const diffing::Hunk &h : diffing::hunks(old_text, new_text))
         {
-            const char *paint = term::paint("");
-            if (line.rfind("+", 0) == 0)
-                paint = term::green();
-            else if (line.rfind("-", 0) == 0)
-                paint = term::red();
-            cout << paint << line << term::reset() << endl;
+            cout << term::cyan() << diffing::hunk_header(h) << term::reset() << endl;
+            for (const string &line : h.lines)
+            {
+                const char *paint = term::paint("");
+                if (line.rfind("+", 0) == 0)
+                    paint = term::green();
+                else if (line.rfind("-", 0) == 0)
+                    paint = term::red();
+                cout << paint << line << term::reset() << endl;
+            }
         }
     }
     return true;
