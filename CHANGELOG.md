@@ -8,11 +8,38 @@ uses [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- `checkout -b <name>`: create a branch at HEAD and switch to it in one
+  step, the way `git checkout -b` works. It writes no files, so unlike a
+  plain checkout it carries unstaged edits over instead of refusing them.
+- `tag -d <name>`: delete a tag, symmetric with `branch -d`.
+- `cat-file <hash>`: plumbing that dumps the raw bytes of an object or a
+  commit record, by full hash or unique prefix — the tool behind the
+  "everything is plain text" claim, and the quickest way to inspect the
+  store against docs/INTERNALS.md.
 - `scripts/benchmark.py` and [docs/BENCHMARKS.md](docs/BENCHMARKS.md): a
   reproducible benchmark harness — nine everyday scenarios over a
   deterministic 300-file tree, a fresh repository per run, medians
   reported — plus the measured numbers and the same workload run against
   git as a same-machine reference.
+- Developer documentation: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+  (code structure and command flows, with Mermaid diagrams),
+  [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (build systems, test
+  conventions, the add-a-command walkthrough, release process),
+  [docs/CONFIGURATION.md](docs/CONFIGURATION.md) (`MYGIT_COLOR`,
+  `.mygitignore` syntax, completion) and [docs/FAQ.md](docs/FAQ.md)
+  (design decisions). The README links all of them from a documentation
+  table, and the bash completion learns `cat-file`, `checkout -b` and
+  `tag -d`.
+
+### Changed
+
+- Every command now reports success or failure to the shell: refusals
+  (a missing file, an unknown hash, a diverged merge, a duplicate ref,
+  a commit with nothing staged) exit nonzero instead of just printing.
+  The suite gained `expect_ok`/`expect_fail` assertions to pin that
+  contract. `status`, `diff` and a clean `log` still exit 0.
+- "Nothing to commit" now exits 1, matching git's convention for a
+  commit with an empty or unchanged staging area.
 
 ### Fixed
 

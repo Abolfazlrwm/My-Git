@@ -29,7 +29,7 @@ make clean
 g++ -std=c++17 -Wall -Wextra -Wpedantic src/*.cpp -I include -o mygit && bash scripts/test.sh ./mygit
 ```
 
-`scripts/test.sh` is the contract: 79 end-to-end checks that run in a
+`scripts/test.sh` is the contract: 108 end-to-end checks that run in a
 throwaway directory, no framework involved. New commands or changed
 behavior need checks there — CI runs the same script with gcc, clang,
 MinGW and an MSVC compile check, so what passes locally is what gates
