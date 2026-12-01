@@ -59,12 +59,12 @@ void MyGit::create_dir(const string &path)
     }
 }
 
-void MyGit::init()
+bool MyGit::init()
 {
     if (directory_exists(root_dir))
     {
         cout << "Error: Repository already exists." << endl;
-        return;
+        return false;
     }
     // mkdir() does not create parents, so the root must come first
     create_dir(root_dir);
@@ -76,27 +76,28 @@ void MyGit::init()
     // refs/heads/<branch> and switching branches never rewrites history
     write_file(head_file, "ref: refs/heads/master");
     cout << "Initialized empty MyGit repository in .mygit/" << endl;
+    return true;
 }
 
-void MyGit::add(const string &filename)
+bool MyGit::add(const string &filename)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     if (is_ignored(filename))
     {
         cout << "Skipping '" << filename << "': matched by .mygitignore" << endl;
-        return;
+        return true;
     }
 
     string content = read_file(filename);
     if (content.empty() && fstream(filename).fail())
     {
         cerr << "Error: File '" << filename << "' not found." << endl;
-        return;
+        return false;
     }
 
     string file_hash = hash_content(content);
@@ -106,28 +107,29 @@ void MyGit::add(const string &filename)
     index[filename] = file_hash;
     save_index(index);
     cout << "Staged file: " << filename << endl;
+    return true;
 }
 
-void MyGit::commit(const string &message)
+bool MyGit::commit(const string &message)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     auto index = load_index();
     if (index.empty())
     {
         cout << "Nothing to commit (staging area empty)." << endl;
-        return;
+        return false;
     }
 
     Commit head = load_commit_object(get_head_commit_hash());
     if (!head.id.empty() && index == head.files)
     {
         cout << "Nothing to commit (staging area matches last commit)." << endl;
-        return;
+        return false;
     }
 
     Commit c;
@@ -160,21 +162,22 @@ void MyGit::commit(const string &message)
          << c.message << " - " << c.files.size() << " file"
          << (c.files.size() == 1 ? "" : "s")
          << ", " << total_bytes << " bytes" << endl;
+    return true;
 }
 
-void MyGit::log(bool oneline)
+bool MyGit::log(bool oneline)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     string current = get_head_commit_hash();
     if (current.empty())
     {
         cout << "No commits found." << endl;
-        return;
+        return false;
     }
 
     while (!current.empty())
@@ -197,21 +200,22 @@ void MyGit::log(bool oneline)
         }
         current = c.parent_id;
     }
+    return true;
 }
 
-void MyGit::checkout(const string &target)
+bool MyGit::checkout(const string &target)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     if (working_tree_dirty())
     {
         cerr << "error: your working tree has unstaged changes; "
              << "commit or 'mygit restore' them first" << endl;
-        return;
+        return false;
     }
 
     string kind;
@@ -220,7 +224,7 @@ void MyGit::checkout(const string &target)
     {
         cerr << "error: '" << target
              << "' is not a branch, a tag or a commit here." << endl;
-        return;
+        return false;
     }
 
     Commit c = load_commit_object(resolved);
@@ -244,6 +248,7 @@ void MyGit::checkout(const string &target)
             cout << ", tag: " << target;
         cout << endl;
     }
+    return true;
 }
 
 void MyGit::restore_tree(const Commit &target)
@@ -396,12 +401,12 @@ void MyGit::update_head(const string &hash)
         write_file(head_file, hash);
 }
 
-void MyGit::status()
+bool MyGit::status()
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     auto idx = load_index();
@@ -510,21 +515,22 @@ void MyGit::status()
         for (auto const &path : untracked)
             cout << "  " << term::red() << path << term::reset() << endl;
         cout << "nothing added to commit (stage files with 'mygit add')" << endl;
-        return;
+        return true;
     }
 
     if (!staged_any && !dirty_any)
         cout << "nothing to commit, working tree clean" << endl;
     else if (!staged_any)
         cout << "no changes added to commit (stage with 'mygit add')" << endl;
+    return true;
 }
 
-void MyGit::diff(bool staged)
+bool MyGit::diff(bool staged)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     auto index = load_index();
@@ -591,14 +597,15 @@ void MyGit::diff(bool staged)
             cout << paint << line << term::reset() << endl;
         }
     }
+    return true;
 }
 
-void MyGit::show(const string &hash)
+bool MyGit::show(const string &hash)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     string kind;
@@ -606,7 +613,7 @@ void MyGit::show(const string &hash)
     if (kind.empty())
     {
         cerr << "Error: Commit " << hash << " not found." << endl;
-        return;
+        return false;
     }
 
     Commit c = load_commit_object(resolved);
@@ -623,34 +630,95 @@ void MyGit::show(const string &hash)
     for (auto const &item : c.files)
         cout << "  " << left << setw(28) << item.first
              << read_file(objects_dir + "/" + item.second).size() << " bytes" << endl;
+    return true;
 }
 
-void MyGit::remove_staged(const string &filename)
+// plumbing, like git cat-file: given a hash (or a unique prefix of one),
+// dump the raw bytes of the object or the commit record it names. This is
+// the tool the docs use to prove the store is exactly what INTERNALS.md
+// says it is - no decoration, no interpretation.
+bool MyGit::cat_file(const string &hash)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
+    }
+
+    namespace fs = std::filesystem;
+    error_code ec;
+
+    // exact name first, then a unique prefix among objects and commits
+    auto exact = [this, &hash](const string &dir) {
+        return file_exists(dir + "/" + hash) ? dir + "/" + hash : "";
+    };
+    if (string path = exact(objects_dir); !path.empty())
+    {
+        cout << read_file(path);
+        return true;
+    }
+    if (string path = exact(commits_dir); !path.empty())
+    {
+        cout << read_file(path);
+        return true;
+    }
+
+    int matches = 0;
+    string hit;
+    for (const string &dir : {objects_dir, commits_dir})
+    {
+        for (const auto &entry : fs::directory_iterator(dir, ec))
+        {
+            string name = entry.path().filename().string();
+            if (name.rfind(hash, 0) == 0)
+            {
+                ++matches;
+                hit = entry.path().string();
+            }
+        }
+        ec.clear();
+    }
+    if (matches > 1)
+    {
+        cerr << "error: short object id '" << hash << "' is ambiguous." << endl;
+        return false;
+    }
+    if (matches == 1)
+    {
+        cout << read_file(hit);
+        return true;
+    }
+    cerr << "error: object '" << hash << "' not found." << endl;
+    return false;
+}
+
+bool MyGit::remove_staged(const string &filename)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return false;
     }
 
     auto index = load_index();
     if (index.erase(filename) == 0)
     {
         cerr << "error: '" << filename << "' is not staged." << endl;
-        return;
+        return false;
     }
     save_index(index);
     cout << "Unstaged '" << filename << "'" << endl;
+    return true;
 }
 
 // like git rm: the file leaves the working tree and the deletion is staged
 // (status shows it under "Changes to be committed" until the next commit)
-void MyGit::remove_file(const string &filename)
+bool MyGit::remove_file(const string &filename)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     auto index = load_index();
@@ -661,7 +729,7 @@ void MyGit::remove_file(const string &filename)
     if (!in_index && !in_head)
     {
         cerr << "error: '" << filename << "' is not tracked; nothing to remove." << endl;
-        return;
+        return false;
     }
 
     // refuse to destroy unsaved work silently, like git rm does
@@ -671,7 +739,7 @@ void MyGit::remove_file(const string &filename)
         cerr << "error: '" << filename
              << "' has changes staged in the index but differs on disk; "
              << "commit or restore it first." << endl;
-        return;
+        return false;
     }
 
     if (file_exists(filename))
@@ -679,21 +747,22 @@ void MyGit::remove_file(const string &filename)
     index.erase(filename);
     save_index(index);
     cout << "Removed '" << filename << "'" << endl;
+    return true;
 }
 
-void MyGit::restore(const string &filename)
+bool MyGit::restore(const string &filename)
 {
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
-        return;
+        return false;
     }
 
     Commit head = load_commit_object(get_head_commit_hash());
     if (head.id.empty())
     {
         cerr << "error: no commits yet; nothing to restore from." << endl;
-        return;
+        return false;
     }
 
     auto it = head.files.find(filename);
@@ -701,11 +770,12 @@ void MyGit::restore(const string &filename)
     {
         cerr << "error: '" << filename << "' is not tracked by HEAD; "
              << "nothing to restore." << endl;
-        return;
+        return false;
     }
 
     write_file(filename, read_file(objects_dir + "/" + it->second));
     cout << "Restored '" << filename << "' from HEAD" << endl;
+    return true;
 }
 
 // a tracked file with content that differs from the index blocks checkout,

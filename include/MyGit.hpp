@@ -5,7 +5,8 @@
 #include <vector>
 #include <map>
 
-//استراکچر برای سیو اطلاعات هر کامیت
+// a commit is one snapshot: its id, parent chain, message, timestamp
+// and the exact file->object map it captured
 struct Commit
 {
     std::string id;
@@ -22,25 +23,33 @@ public:
 
     bool repo_exists();
 
-    void init();
-    void add(const std::string &filename);
-    void commit(const std::string &message);
-    void log(bool oneline = false);
-    void checkout(const std::string &target);
-    void status();
-    void diff(bool staged = false);
-    void show(const std::string &commit_hash);
-    void remove_staged(const std::string &filename);
-    void remove_file(const std::string &filename);
-    void restore(const std::string &filename);
+    // every command reports success so main() can set a proper exit code
+    bool init();
+    bool add(const std::string &filename);
+    bool commit(const std::string &message);
+    bool log(bool oneline = false);
+    bool checkout(const std::string &target);
+    bool status();
+    bool diff(bool staged = false);
+    bool show(const std::string &commit_hash);
+    bool remove_staged(const std::string &filename);
+    bool remove_file(const std::string &filename);
+    bool restore(const std::string &filename);
 
-    void create_branch(const std::string &name);
-    void list_branches();
+    bool create_branch(const std::string &name);
+    bool list_branches();
     bool delete_branch(const std::string &name, bool force);
     bool merge(const std::string &name);
 
-    void create_tag(const std::string &name, const std::string &hash);
-    void list_tags();
+    bool create_tag(const std::string &name, const std::string &hash);
+    bool list_tags();
+    bool delete_tag(const std::string &name);
+
+    // 'checkout -b': create the branch at HEAD and switch to it in one step
+    bool checkout_new_branch(const std::string &name);
+
+    // plumbing: dump the raw object or commit record a hash points at
+    bool cat_file(const std::string &hash);
 
 private:
     const std::string root_dir = ".mygit";

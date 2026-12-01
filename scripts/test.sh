@@ -60,6 +60,24 @@ check_dir() { # check_dir <description> <path>
     fi
 }
 
+expect_fail() { # expect_fail <description> <exit-code>
+    if [[ "$2" -ne 0 ]]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL: $1 (expected a nonzero exit, got 0)"
+    fi
+}
+
+expect_ok() { # expect_ok <description> <exit-code>
+    if [[ "$2" -eq 0 ]]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL: $1 (expected exit 0, got $2)"
+    fi
+}
+
 # sha256 of stdin, portable: coreutils on Linux, shasum on macOS,
 # openssl as a last resort
 sha256_stdin() {
@@ -256,8 +274,59 @@ check "untracked file listed" "untracked.txt" "$out"
 out=$(grep -c "run.log" <<<"$out"); check "ignored file not listed" "0" "$out"
 out=$("$MYGIT" add untracked.txt 2>&1); check "untracked file can be staged" "Staged file: untracked.txt" "$out"
 
+# ---- checkout -b -------------------------------------------------------
+# commit the pending staging so the tree state below is predictable
+"$MYGIT" commit -m "ignore rules and untracked" >/dev/null
+
+out=$("$MYGIT" checkout -b 2>&1); check "checkout -b without a name fails" "requires a branch name" "$out"
+"$MYGIT" checkout -b >/dev/null 2>&1; rc=$?; expect_fail "checkout -b without a name exits nonzero" "$rc"
+
+out=$("$MYGIT" checkout -b feat 2>&1); check "checkout -b creates and switches" "Switched to a new branch 'feat'" "$out"
+"$MYGIT" checkout -b feat >/dev/null 2>&1; rc=$?; expect_fail "duplicate checkout -b exits nonzero" "$rc"
+out=$("$MYGIT" status 2>&1); check "status follows the new branch" "On branch feat" "$out"
+
+# unstaged edits ride along instead of blocking, the same trade git makes
+printf 'carry me\n' >> notes.txt
+out=$("$MYGIT" checkout -b carry 2>&1); check "checkout -b carries unstaged edits" "Switched to a new branch 'carry'" "$out"
+out=$(cat notes.txt); check "edits survived the switch" "carry me" "$out"
+"$MYGIT" restore notes.txt >/dev/null
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" branch -d carry >/dev/null
+
+# ---- tag -d ------------------------------------------------------------
+out=$("$MYGIT" tag -d 2>&1); check "tag -d without a name fails" "requires a tag name" "$out"
+out=$("$MYGIT" tag -d nosuchtag 2>&1); check "deleting a missing tag fails" "not found" "$out"
+"$MYGIT" tag tmp-tag >/dev/null
+out=$("$MYGIT" tag -d tmp-tag 2>&1); check "tag deleted" "Deleted tag 'tmp-tag'" "$out"
+out=$("$MYGIT" tag 2>&1 | grep -c "tmp-tag"); check "deleted tag leaves the list" "0" "$out"
+
+# ---- cat-file ----------------------------------------------------------
+obj=$(awk '$1=="hello.txt"{print $2}' .mygit/index)
+out=$("$MYGIT" cat-file "$obj" 2>&1); check "cat-file dumps an object" "hello mygit" "$out"
+out=$("$MYGIT" cat-file "${obj:0:10}" 2>&1); check "cat-file resolves a prefix" "hello mygit" "$out"
+top=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+out=$("$MYGIT" cat-file "$top" 2>&1); check "cat-file dumps a commit record" "--FILES--" "$out"
+out=$("$MYGIT" cat-file "$top" 2>&1); check "commit record carries the message" "ignore rules and untracked" "$out"
+out=$("$MYGIT" cat-file deadbeefdeadbeef 2>&1); check "cat-file of a missing hash" "not found" "$out"
+"$MYGIT" cat-file deadbeefdeadbeef >/dev/null 2>&1; rc=$?; expect_fail "cat-file of a missing hash exits nonzero" "$rc"
+
+# ---- exit codes --------------------------------------------------------
+# errors must be visible to scripts, not just printed
+"$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
+"$MYGIT" diff >/dev/null 2>&1; rc=$?; expect_ok "diff exits zero" "$rc"
+"$MYGIT" log >/dev/null 2>&1; rc=$?; expect_ok "log exits zero" "$rc"
+"$MYGIT" cat-file "$obj" >/dev/null 2>&1; rc=$?; expect_ok "cat-file of a known object exits zero" "$rc"
+"$MYGIT" checkout no-such-thing >/dev/null 2>&1; rc=$?; expect_fail "bad checkout exits nonzero" "$rc"
+"$MYGIT" add ghost.txt >/dev/null 2>&1; rc=$?; expect_fail "add of a missing file exits nonzero" "$rc"
+"$MYGIT" commit -m "nothing staged" >/dev/null 2>&1; rc=$?; expect_fail "commit with an unchanged tree exits nonzero" "$rc"
+"$MYGIT" rm never-here.txt >/dev/null 2>&1; rc=$?; expect_fail "rm of an untracked file exits nonzero" "$rc"
+"$MYGIT" tag v0.9 >/dev/null 2>&1; rc=$?; expect_fail "duplicate tag exits nonzero" "$rc"
+"$MYGIT" branch master >/dev/null 2>&1; rc=$?; expect_fail "duplicate branch exits nonzero" "$rc"
+
 out=$("$MYGIT" help 2>&1); check "help lists commands" "checkout" "$out"
 check "help documents merge" "merge" "$out"
+check "help documents cat-file" "cat-file" "$out"
+check "help documents checkout -b" "checkout -b" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

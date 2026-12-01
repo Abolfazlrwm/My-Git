@@ -19,8 +19,11 @@ void print_help()
     cout << "  status                show staged, unstaged and untracked changes\n";
     cout << "  branch [name]         list branches, or create one\n";
     cout << "  checkout <name|hash>  switch to a branch/tag, or detach at a commit\n";
+    cout << "  checkout -b <name>    create a branch at HEAD and switch to it\n";
     cout << "  merge <branch>        fast-forward the current branch to another\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
+    cout << "  tag -d <name>         delete a tag\n";
+    cout << "  cat-file <hash>       dump a raw object or commit record\n";
     cout << "  restore <file>        discard unstaged edits, back to HEAD's content\n";
     cout << "  rm [--cached] <file>  remove a file, staging the deletion\n";
     cout << "  help                  show this message\n";
@@ -50,36 +53,52 @@ int main(int argc, char *argv[])
     }
     else if (cmd == "init")
     {
-        git.init();
+        ok = git.init();
     }
     else if (cmd == "add" && argc > 2)
     {
         for (int i = 2; i < argc; ++i)
-            git.add(argv[i]);
+            ok = git.add(argv[i]) && ok;
     }
     else if (cmd == "commit" && argc > 3 && string(argv[2]) == "-m")
     {
-        git.commit(argv[3]);
+        ok = git.commit(argv[3]);
     }
     else if (cmd == "log")
     {
-        git.log(argc > 2 && string(argv[2]) == "--oneline");
+        ok = git.log(argc > 2 && string(argv[2]) == "--oneline");
     }
     else if (cmd == "diff")
     {
-        git.diff(argc > 2 && string(argv[2]) == "--staged");
+        ok = git.diff(argc > 2 && string(argv[2]) == "--staged");
     }
     else if (cmd == "show" && argc > 2)
     {
-        git.show(argv[2]);
+        ok = git.show(argv[2]);
     }
-    else if (cmd == "checkout" && argc > 2)
+    else if (cmd == "checkout")
     {
-        git.checkout(argv[2]);
+        if (argc > 2 && string(argv[2]) == "-b")
+        {
+            if (argc > 3)
+                ok = git.checkout_new_branch(argv[3]);
+            else
+            {
+                cerr << "error: 'checkout -b' requires a branch name." << endl;
+                ok = false;
+            }
+        }
+        else if (argc > 2)
+            ok = git.checkout(argv[2]);
+        else
+        {
+            cerr << "error: 'checkout' requires a branch, a tag or a commit." << endl;
+            ok = false;
+        }
     }
     else if (cmd == "status")
     {
-        git.status();
+        ok = git.status();
     }
     else if (cmd == "branch")
     {
@@ -88,9 +107,9 @@ int main(int argc, char *argv[])
         else if (argc > 2 && string(argv[2]) == "-D" && argc > 3)
             ok = git.delete_branch(argv[3], true);
         else if (argc > 2)
-            git.create_branch(argv[2]);
+            ok = git.create_branch(argv[2]);
         else
-            git.list_branches();
+            ok = git.list_branches();
     }
     else if (cmd == "merge" && argc > 2)
     {
@@ -98,24 +117,35 @@ int main(int argc, char *argv[])
     }
     else if (cmd == "tag")
     {
-        if (argc > 2)
-            git.create_tag(argv[2], argc > 3 ? argv[3] : "");
+        if (argc > 3 && string(argv[2]) == "-d")
+            ok = git.delete_tag(argv[3]);
+        else if (argc > 2 && string(argv[2]) == "-d")
+        {
+            cerr << "error: 'tag -d' requires a tag name." << endl;
+            ok = false;
+        }
+        else if (argc > 2)
+            ok = git.create_tag(argv[2], argc > 3 ? argv[3] : "");
         else
-            git.list_tags();
+            ok = git.list_tags();
+    }
+    else if (cmd == "cat-file" && argc > 2)
+    {
+        ok = git.cat_file(argv[2]);
     }
     else if (cmd == "restore" && argc > 2)
     {
         for (int i = 2; i < argc; ++i)
-            git.restore(argv[i]);
+            ok = git.restore(argv[i]) && ok;
     }
     else if (cmd == "rm" && argc > 2)
     {
         if (argc > 3 && string(argv[2]) == "--cached")
             for (int i = 3; i < argc; ++i)
-                git.remove_staged(argv[i]);
+                ok = git.remove_staged(argv[i]) && ok;
         else
             for (int i = 2; i < argc; ++i)
-                git.remove_file(argv[i]);
+                ok = git.remove_file(argv[i]) && ok;
     }
     else
     {
