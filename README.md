@@ -7,11 +7,13 @@ git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init`, `add`, `commit`, `log`, `diff`, `status`, `branch`, `merge`, `tag`,
 `checkout`, `show`, `restore`, `rm`, `stash` — including three-way merges with
-git-style conflict markers when branches diverge.
+git-style conflict markers when branches diverge, and git-style
+`pre-commit`/`post-commit` hooks that let a script veto or observe every
+commit.
 
 It is not a git replacement and it is not trying to be one — no remotes, no
 clone, no packfiles. It is a from-scratch implementation of the core ideas in
-about 2,800 lines of C++17 with no external libraries, down to the SHA-256
+about 3,100 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -134,7 +136,11 @@ git-style: cyan
 leaves `<<<<<<< HEAD ... ======= ... >>>>>>> branch` markers around each
 conflicting cluster, an `Unmerged paths:` section in `status`, and a
 nonzero exit until every path is staged with `add` (or removed with `rm`);
-`merge --abort` backs out cleanly. Colors appear when stdout is a terminal
+`merge --abort` backs out cleanly. Every explicit commit passes through
+`.mygit/hooks/pre-commit` first — a nonzero exit vetoes the commit — and
+`.mygit/hooks/post-commit` runs after a success; the auto-commit a clean
+merge creates skips the gate, like git. Colors appear when stdout is a
+terminal
 and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
 
 ## How it works
@@ -146,6 +152,7 @@ Everything lives inside `.mygit/`, all of it plain text:
 ├── objects/     # file contents, named by their SHA-256
 ├── commits/     # one text file per commit
 ├── refs/heads/  # one file per branch, holding its tip commit id
+├── hooks/       # executable scripts: pre-commit gates, post-commit observes
 ├── tags/        # one file per tag, holding the tagged commit id
 ├── index        # staging area: path -> object hash
 └── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
@@ -240,12 +247,12 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 182 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 239 end-to-end checks in a throwaway directory — the
 happy path (init, add, commit, diff, show, log, branch, merge, tag,
 restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions),
 exit-code assertions, so refusals are visible to scripts, not just
-printed, and pinning tests for the diff hunk grouping, the real SGR color
+printed, pinning tests for the diff hunk grouping, the real SGR color
 codes, the ISO commit dates, the same-second commit collision, and the
 three-way merge: auto-resolved edits, conflict markers, resolution and
 abort semantics, two-parent history and the dirty-tree guard. One
