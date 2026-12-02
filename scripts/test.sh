@@ -1044,6 +1044,116 @@ out=$("$MYGIT" restore 2>&1); check "bare restore explains itself" "requires a f
 
 cd "$WORK"
 
+# ---- blame: who last touched each line ----------------------------------
+mkdir blame-out
+out=$(cd blame-out && "$MYGIT" blame f.txt 2>&1)
+check "blame outside a repo" "not a MyGit repository" "$out"
+mkdir blame-fresh
+out=$(cd blame-fresh && "$MYGIT" init >/dev/null && "$MYGIT" blame f.txt 2>&1)
+check "blame before any commit" "no commits yet" "$out"
+
+printf 'alpha\nbeta\ngamma\n' > story.txt
+"$MYGIT" add story.txt >/dev/null
+out=$("$MYGIT" commit -m "story first draft" 2>&1)
+c1=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+printf 'alpha\nBETA\ngamma\n' > story.txt
+"$MYGIT" add story.txt >/dev/null
+out=$("$MYGIT" commit -m "rewrite the middle" 2>&1)
+c2=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+
+out=$("$MYGIT" blame story.txt 2>&1)
+check "untouched lines keep their author" "$c1" "$(sed -n '1p' <<<"$out")"
+check "edited line names its editor" "$c2" "$(sed -n '2p' <<<"$out")"
+check "content survives blame" "BETA" "$out"
+check "lines are numbered" "2) BETA" "$out"
+
+# a ten-line file exercises the right-aligned number column
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n' > wide.txt
+"$MYGIT" add wide.txt >/dev/null
+"$MYGIT" commit -m "ten lines" >/dev/null
+out=$("$MYGIT" blame wide.txt 2>&1)
+check "number column widens for double digits" "10) l10" "$out"
+
+# blame at an older commit: history as it stood there
+out=$("$MYGIT" blame story.txt "$c1" 2>&1)
+check "older commit shows old authorship" "$c1" "$(sed -n '2p' <<<"$out")"
+check "older commit shows old content" "beta" "$out"
+"$MYGIT" tag vstory "$c1" >/dev/null
+out=$("$MYGIT" blame story.txt vstory 2>&1)
+check "blame resolves a tag" "beta" "$out"
+
+# a file born later blames only its creator
+echo "born late" > late.txt
+"$MYGIT" add late.txt >/dev/null
+out=$("$MYGIT" commit -m "late file" 2>&1)
+c3=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+out=$("$MYGIT" blame late.txt 2>&1)
+check "late file blames its creator" "$c3" "$(sed -n '1p' <<<"$out")"
+
+# merge attribution: each side's edit credits the branch commit that
+# wrote it, untouched lines stay with the base, and the merge commit
+# itself owns nothing
+printf 'm1\nm2\nm3\nm4\n' > mb.txt
+"$MYGIT" add mb.txt >/dev/null
+out=$("$MYGIT" commit -m "blame merge base" 2>&1)
+b0=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+"$MYGIT" checkout -b feat-b >/dev/null
+printf 'm1\nFEATURE\nm3\nm4\n' > mb.txt
+"$MYGIT" add mb.txt >/dev/null
+out=$("$MYGIT" commit -m "feature line" 2>&1)
+cf=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+"$MYGIT" checkout master >/dev/null
+printf 'm1\nm2\nm3\nMASTERLINE\n' > mb.txt
+"$MYGIT" add mb.txt >/dev/null
+out=$("$MYGIT" commit -m "master line" 2>&1)
+cm=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+mout=$("$MYGIT" merge feat-b 2>&1)
+mm=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$mout")
+out=$("$MYGIT" blame mb.txt 2>&1)
+check "merge keeps base lines with the base" "$b0" "$(sed -n '1p' <<<"$out")"
+check "feature edit credits the feature commit" "$cf" "$(sed -n '2p' <<<"$out")"
+check "master edit credits the master commit" "$cm" "$(sed -n '4p' <<<"$out")"
+check "merge commit owns no line" "0" "$(grep -c "$mm" <<<"$out")"
+"$MYGIT" branch -d feat-b >/dev/null
+
+# conflict resolution: the line no parent carries belongs to the merge
+printf '1\n2\n3\n' > rc.txt
+"$MYGIT" add rc.txt >/dev/null
+out=$("$MYGIT" commit -m "rc base" 2>&1)
+r0=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+"$MYGIT" checkout -b rival-b >/dev/null
+printf '1\nRIVAL\n3\n' > rc.txt
+"$MYGIT" add rc.txt >/dev/null
+"$MYGIT" commit -m "rival line" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf '1\nMASTER\n3\n' > rc.txt
+"$MYGIT" add rc.txt >/dev/null
+"$MYGIT" commit -m "master line" >/dev/null
+"$MYGIT" merge rival-b >/dev/null 2>&1
+printf '1\nBOTH\n3\n' > rc.txt
+"$MYGIT" add rc.txt >/dev/null
+out=$("$MYGIT" commit -m "resolve both" 2>&1)
+rm_hash=$(sed -n 's/^\[[^] ]* \([0-9a-f]\{7\}\)\].*/\1/p' <<<"$out")
+out=$("$MYGIT" blame rc.txt 2>&1)
+check "resolution belongs to the merge commit" "$rm_hash" "$(sed -n '2p' <<<"$out")"
+check "untouched conflict lines keep the base" "$r0" "$(sed -n '1p' <<<"$out")"
+"$MYGIT" branch -d rival-b >/dev/null
+
+# guards and exit codes
+"$MYGIT" blame ghost.txt >/dev/null 2>&1; rc=$?; expect_fail "blame of an untracked file exits nonzero" "$rc"
+out=$("$MYGIT" blame ghost.txt 2>&1); check "blame names the missing file" "not tracked by HEAD" "$out"
+out=$("$MYGIT" blame story.txt no-such-rev 2>&1); check "blame rejects a bad revision" "not a branch, a tag or a commit" "$out"
+"$MYGIT" blame story.txt >/dev/null 2>&1; rc=$?; expect_ok "blame exits zero" "$rc"
+
+# drift: blame reads committed content and says so - the note goes to
+# stderr, stdout keeps only the blame lines with attribution unchanged
+printf 'alpha\nBETA\ngamma\ndrifted\n' > story.txt
+out=$("$MYGIT" blame story.txt 2>blame.err)
+check "drift prints a note on stderr" "differs on disk" "$(cat blame.err)"
+check "stdout stays clean of notes" "0" "$(grep -c 'differs on disk' <<<"$out")"
+check "drift does not change attribution" "$c2" "$(sed -n '2p' <<<"$out")"
+"$MYGIT" restore story.txt >/dev/null
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
@@ -1061,6 +1171,7 @@ out=$("$MYGIT" help 2>&1); check "help lists commands" "checkout" "$out"
 check "help documents merge" "merge" "$out"
 check "help documents cat-file" "cat-file" "$out"
 check "help documents checkout -b" "checkout -b" "$out"
+check "help documents blame" "blame" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"
