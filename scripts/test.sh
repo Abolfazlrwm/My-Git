@@ -98,6 +98,7 @@ out=$("$MYGIT" log 2>&1);     check "log outside a repo" "not a MyGit repository
 check_file "init creates the store" ".mygit/HEAD"
 check_dir "init creates refs/heads" ".mygit/refs/heads"
 check_dir "init creates tags" ".mygit/tags"
+check_dir "init creates the hooks dir" ".mygit/hooks"
 out=$(cat .mygit/HEAD); check "HEAD is symbolic" "ref: refs/heads/master" "$out"
 
 out=$("$MYGIT" init 2>&1); check "double init rejected" "already exists" "$out"
@@ -678,6 +679,96 @@ out=$("$MYGIT" stash pop 2>&1); check "pop refused mid-merge" "merge is in progr
 rm .mygit/MERGE_HEAD
 "$MYGIT" restore notes.txt >/dev/null
 out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "stack empty at the end" "0" "$out"
+
+# ---- hooks ---------------------------------------------------------------
+# .mygit/hooks scripts gate commits, like git's: pre-commit may veto the
+# commit, post-commit is fire-and-forget. Only explicit commits pass the
+# gate; the auto-commit a clean merge creates stays hook-free.
+
+# a vetoing pre-commit stops the commit without writing any state
+echo "hooked content" > hooked.txt
+"$MYGIT" add hooked.txt >/dev/null
+printf '#!/bin/sh\necho "pre-commit: lint failed"\nexit 1\n' > .mygit/hooks/pre-commit
+chmod +x .mygit/hooks/pre-commit
+out=$("$MYGIT" commit -m "vetoed" 2>&1); rc=$?
+expect_fail "pre-commit veto exits nonzero" "$rc"
+check "vetoing hook output reaches the user" "pre-commit: lint failed" "$out"
+out=$("$MYGIT" log --oneline 2>&1 | grep -c "vetoed"); check "vetoed commit never lands" "0" "$out"
+
+# a passing pre-commit lets the commit through, output and all
+printf '#!/bin/sh\necho "pre-commit: lint ok"\n' > .mygit/hooks/pre-commit
+out=$("$MYGIT" commit -m "hooked" 2>&1); rc=$?
+expect_ok "passing pre-commit commits" "$rc"
+check "passing hook output visible" "pre-commit: lint ok" "$out"
+out=$("$MYGIT" log --oneline 2>&1); check "hooked commit in history" "hooked" "$out"
+
+# post-commit fires after a success; its exit code is ignored
+printf '#!/bin/sh\necho "post: ok" >> postlog; exit 3\n' > .mygit/hooks/post-commit
+chmod +x .mygit/hooks/post-commit
+echo "more content" >> hooked.txt
+"$MYGIT" add hooked.txt >/dev/null
+"$MYGIT" commit -m "with post" >/dev/null; rc=$?
+expect_ok "failing post-commit does not fail the commit" "$rc"
+check_file "post-commit ran" "postlog"
+out=$(cat postlog); check "post-commit side effect" "post: ok" "$out"
+rm -f .mygit/hooks/post-commit
+
+# an existing but non-executable pre-commit refuses the commit, like git's
+# "cannot run" error
+printf 'not executable\n' > .mygit/hooks/pre-commit
+chmod 644 .mygit/hooks/pre-commit
+echo "even more" >> hooked.txt
+"$MYGIT" add hooked.txt >/dev/null
+out=$("$MYGIT" commit -m "blocked" 2>&1); rc=$?
+expect_fail "non-executable pre-commit refuses" "$rc"
+check "refusal explains itself" "cannot run" "$out"
+
+# the merge auto-commit does not run hooks; explicit commits do
+printf '#!/bin/sh\necho fired >> firings\n' > .mygit/hooks/pre-commit
+chmod +x .mygit/hooks/pre-commit
+"$MYGIT" commit -m "pending edit" >/dev/null
+check_file "explicit commits run the hook" "firings"
+"$MYGIT" checkout -b hooks-dev >/dev/null
+echo "branch work" > branchfile.txt
+"$MYGIT" add branchfile.txt >/dev/null
+rm -f firings
+"$MYGIT" commit -m "branch work" >/dev/null
+check_file "branch commit ran the hook too" "firings"
+"$MYGIT" checkout master >/dev/null
+echo "master work" > masterfile.txt
+"$MYGIT" add masterfile.txt >/dev/null
+"$MYGIT" commit -m "master work" >/dev/null
+rm -f firings
+"$MYGIT" merge hooks-dev >/dev/null; rc=$?
+expect_ok "clean merge succeeds" "$rc"
+check_missing "merge auto-commit skips the hook" "firings"
+
+# concluding a conflicted merge through 'mygit commit' passes the gate,
+# and a veto there leaves the merge state intact for a retry
+printf 'hooks base\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "both base" >/dev/null
+"$MYGIT" checkout -b hooks-side >/dev/null
+printf 'side line\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "side edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'master line\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+"$MYGIT" merge hooks-side >/dev/null 2>&1
+printf '#!/bin/sh\necho veto again; exit 1\n' > .mygit/hooks/pre-commit
+chmod +x .mygit/hooks/pre-commit
+printf 'resolved line\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+out=$("$MYGIT" commit -m "conclude" 2>&1); rc=$?
+expect_fail "pre-commit vetoes the merge-concluding commit too" "$rc"
+check_file "veto keeps the merge state" ".mygit/MERGE_HEAD"
+rm -f .mygit/hooks/pre-commit
+"$MYGIT" commit -m "conclude" >/dev/null; rc=$?
+expect_ok "retry commits once the hook is gone" "$rc"
+out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent"); check "merge conclusion has two parents" "2" "$out"
+rm -f .mygit/hooks/pre-commit .mygit/hooks/post-commit
 
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
