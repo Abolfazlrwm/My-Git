@@ -589,6 +589,95 @@ out=$("$MYGIT" cat-file "$top" 2>&1); check "commit record carries the message" 
 out=$("$MYGIT" cat-file deadbeefdeadbeef 2>&1); check "cat-file of a missing hash" "not found" "$out"
 "$MYGIT" cat-file deadbeefdeadbeef >/dev/null 2>&1; rc=$?; expect_fail "cat-file of a missing hash exits nonzero" "$rc"
 
+# ---- stash: park, list, pop, apply, drop --------------------------------
+# a clean tree has nothing to park
+out=$("$MYGIT" stash 2>&1); check "clean stash says so" "No local changes to save" "$out"
+"$MYGIT" stash >/dev/null 2>&1; rc=$?; expect_ok "clean stash exits zero" "$rc"
+
+printf 'parked edit\n' >> notes.txt
+out=$("$MYGIT" stash 2>&1); check "stash announces the save" "Saved working directory and index state WIP on master:" "$out"
+out=$(cat notes.txt); check "stash reset the file" "v2 line" "$out"
+out=$("$MYGIT" status 2>&1)
+check "stash clears staged changes" "0" "$(grep -c 'Changes to be committed:' <<<"$out")"
+check "stash clears unstaged changes" "0" "$(grep -c 'Changes not staged for commit:' <<<"$out")"
+out=$("$MYGIT" stash list 2>&1); check "stash lists the entry" "stash@{0}: WIP on master" "$out"
+out=$("$MYGIT" log --oneline 2>&1 | grep -c "WIP on"); check "stash commit stays out of log" "0" "$out"
+
+# a staged new file parks with everything else and leaves the disk
+echo "brand new" > parked.txt
+"$MYGIT" add parked.txt >/dev/null
+"$MYGIT" stash >/dev/null
+check_missing "staged new file leaves the disk" "parked.txt"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "stash stack grows" "2" "$out"
+
+# pop restores the newest unstaged and drops it
+out=$("$MYGIT" stash pop 2>&1); check "pop announces the drop" "Dropped stash@{0}" "$out"
+out=$(cat parked.txt); check "pop restored the parked file" "brand new" "$out"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "pop shrank the stack" "1" "$out"
+rm parked.txt
+
+# the edit parked first comes back the same way
+out=$("$MYGIT" stash pop 2>&1); check "next pop brings the edit" "Dropped stash@{0}" "$out"
+out=$(cat notes.txt); check "parked edit came back" "parked edit" "$out"
+"$MYGIT" restore notes.txt >/dev/null
+out=$("$MYGIT" stash pop 2>&1); check "pop on an empty stack refused" "No stash entries found" "$out"
+"$MYGIT" stash pop >/dev/null 2>&1; rc=$?; expect_fail "empty pop exits nonzero" "$rc"
+
+# apply restores without dropping; drop removes by hand
+printf 'apply me\n' >> notes.txt
+"$MYGIT" stash >/dev/null
+out=$("$MYGIT" stash apply 2>&1); check "apply restores without dropping" "Applied stash@{0}" "$out"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "apply keeps the entry" "1" "$out"
+out=$("$MYGIT" stash drop 2>&1); check "drop removes the entry" "Dropped stash@{0}" "$out"
+"$MYGIT" restore notes.txt >/dev/null
+out=$("$MYGIT" stash drop 2>&1); check "drop on an empty stack refused" "No stash entries found" "$out"
+
+# pop onto a tree that moved since the stash: the three-way engine merges
+printf 'aaa\nbbb\nccc\nddd\neee\nfff\nggg\nhhh\niii\njjj\n' > multi.txt
+"$MYGIT" add multi.txt >/dev/null
+"$MYGIT" commit -m "multi base" >/dev/null
+sed -i 's/aaa/AAA-stashed/' multi.txt
+"$MYGIT" stash >/dev/null
+sed -i 's/jjj/JJJ-dirty/' multi.txt
+out=$("$MYGIT" stash pop 2>&1); check "diverged pop auto-merges" "Auto-merging multi.txt" "$out"
+out=$(head -1 multi.txt); check "stashed top edit applied" "AAA-stashed" "$out"
+out=$(tail -1 multi.txt); check "local bottom edit survived" "JJJ-dirty" "$out"
+"$MYGIT" add multi.txt >/dev/null
+"$MYGIT" commit -m "both edits" >/dev/null
+
+# touching the same lines conflicts, keeps the entry, exits nonzero
+sed -i 's/ccc/CCC-stash-side/' multi.txt
+"$MYGIT" stash >/dev/null
+sed -i 's/ccc/CCC-dirty-side/' multi.txt
+"$MYGIT" stash pop >/dev/null 2>&1; rc=$?; expect_fail "conflicting pop exits nonzero" "$rc"
+out=$(grep -c "<<<<<<< Updated upstream" multi.txt); check "pop writes conflict markers" "1" "$out"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "conflicted pop keeps the entry" "1" "$out"
+"$MYGIT" restore multi.txt >/dev/null
+out=$("$MYGIT" stash drop 2>&1); check "conflict cleanup drop" "Dropped stash@{0}" "$out"
+
+# an untracked impostor blocks the pop instead of being overwritten
+echo "wanted content" > would-overwrite.txt
+"$MYGIT" add would-overwrite.txt >/dev/null
+"$MYGIT" stash >/dev/null
+check_missing "guard setup parks the file" "would-overwrite.txt"
+echo "impostor content" > would-overwrite.txt
+out=$("$MYGIT" stash pop 2>&1); check "untracked impostor blocks the pop" "would be overwritten" "$out"
+"$MYGIT" stash pop >/dev/null 2>&1; rc=$?; expect_fail "blocked pop exits nonzero" "$rc"
+out=$(cat would-overwrite.txt); check "blocked pop left the impostor" "impostor content" "$out"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "blocked pop keeps the entry" "1" "$out"
+rm would-overwrite.txt
+out=$("$MYGIT" stash pop 2>&1); check "pop succeeds once the way is clear" "Dropped stash@{0}" "$out"
+rm would-overwrite.txt # popped back as an untracked file
+
+# the state-machine guard: nothing parks or pops mid-merge
+touch .mygit/MERGE_HEAD
+printf 'guard edit\n' >> notes.txt
+out=$("$MYGIT" stash 2>&1); check "save refused mid-merge" "merge is in progress" "$out"
+out=$("$MYGIT" stash pop 2>&1); check "pop refused mid-merge" "merge is in progress" "$out"
+rm .mygit/MERGE_HEAD
+"$MYGIT" restore notes.txt >/dev/null
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "stack empty at the end" "0" "$out"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
