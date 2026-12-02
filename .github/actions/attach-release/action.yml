@@ -1,5 +1,5 @@
 name: 'Attach release assets'
-description: 'Uploads out/* to the GitHub release for the current tag, waiting for the release to appear'
+description: 'Creates the release for the current tag if missing, then uploads out/* to it'
 runs:
   using: 'composite'
   steps:
@@ -7,10 +7,21 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        # the release may be created well after the tag push; v1.4.0 saw a
-        # ~3 minute lag from a network timeout, which failed all three
-        # attach jobs at 60s and needed a manual re-run. Poll for up to 5
-        # minutes instead — healthy runs still attach on the first try.
+        # v1.7.0 failed all four attach jobs: the release object used to be
+        # created by the maintainer after the tag push, and the 5-minute
+        # poll expired before it appeared. Stop depending on that
+        # ordering - the first job here creates the release when it is
+        # missing, the rest see "already exists" and move on.
+        if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          echo "release $GITHUB_REF_NAME does not exist yet; creating it"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "MyGit ${GITHUB_REF_NAME#v}" \
+            --notes "Binaries for linux, macOS (arm64), Windows (x86_64) and Android (arm64); every asset ships with a sha256 file. See CHANGELOG.md for what this version adds." \
+            --verify-tag || true
+        fi
+
+        # a just-created release may take a moment to become visible to
+        # the other jobs; a short poll still smooths over that race
         for i in $(seq 1 30); do
           if gh release upload "$GITHUB_REF_NAME" out/* --clobber; then
             exit 0
@@ -18,5 +29,5 @@ runs:
           echo "release not ready yet (attempt $i/30), waiting 10s"
           sleep 10
         done
-        echo "release never appeared after 5 minutes; failing"
+        echo "release never became usable after 5 minutes; failing"
         exit 1
