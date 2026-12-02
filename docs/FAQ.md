@@ -108,6 +108,11 @@ installed. You can verify: `readelf -d mygit` must list no
 
 - `restore <file>` — discard **unstaged** edits to one file, back to the
   HEAD content. The index is untouched.
+- `restore --staged <file>` — **unstage**: the index entry goes back to
+  the HEAD version, and a file that was newly staged becomes untracked
+  again. The working tree never moves, so no edit is ever lost. Refuses
+  on an unresolved merge conflict — resolve it with `add` or back the
+  merge out with `merge --abort` first.
 - `checkout <target>` — move the whole working tree (and HEAD) to a
   branch, tag or commit. Refuses when unstaged changes would be lost.
 - `rm [--cached] <file>` — remove a tracked file. Bare `rm` deletes it
@@ -117,11 +122,18 @@ installed. You can verify: `readelf -d mygit` must list no
 
 ## Does it track subdirectories?
 
-Yes — `mygit add src/main.cpp` stores the relative path verbatim in the
-index and restores it under `src/` on checkout. Empty directories are
-invisible (there is no directory model, only files), and `.mygitignore`
-patterns work on both components and rooted paths (see
-[CONFIGURATION.md](CONFIGURATION.md)).
+Yes — and since 1.9 `mygit add` understands them too: `mygit add src`
+stages every file under `src/`, `mygit add .` stages the whole tree, and
+`-A`/`--all` mean the same as `.`. Index keys keep the relative path with
+`/` separators (`src/util/util.cpp`) and checkout, clone and stash
+restore files under their directories on every platform. Directory adds
+skip `.mygitignore` matches quietly — like git's bulk adds — and refuse
+with an error when a directory holds nothing stageable (empty, or
+everything ignored). Empty directories themselves are invisible (there
+is no directory model, only files), `.mygitignore` patterns work on both
+components and rooted paths (see [CONFIGURATION.md](CONFIGURATION.md)),
+and the object store is never walked into — not even a nested
+repository's own `.mygit/`.
 
 ## Are filenames with spaces supported?
 

@@ -33,6 +33,12 @@ root. `mygit add` refuses to stage a matching file, and `status` keeps
 it out of the untracked list. (Already-tracked files are unaffected —
 the file only matters when it would be staged or listed as untracked.)
 
+Explicit and bulk adds report ignored files differently, like git:
+naming an ignored file directly prints `Skipping '<file>': matched by
+.mygitignore` and succeeds, while a directory add (`add .`, `add src`)
+skips matches silently and fails with `holds nothing to stage` when the
+directory turns out to be empty or fully ignored.
+
 | Pattern | Meaning |
 | --- | --- |
 | `*.log` | matches a path *component* anywhere — `build/x.log`, `x.log` |

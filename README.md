@@ -15,7 +15,7 @@ commit.
 It is not a git replacement and it is not trying to be one — no network
 remotes, no packfiles (`clone` copies a repository across local paths).
 It is a from-scratch implementation of the core ideas in
-about 3,200 lines of C++17 with no external libraries, down to the SHA-256
+about 3,400 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -109,7 +109,7 @@ nothing to commit, working tree clean
 | --- | --- |
 | `init` | create `.mygit/` in the current directory |
 | `clone <src> [dst]` | copy an existing repository across local paths: store verbatim, HEAD's tree materialized, runtime state stays behind |
-| `add <file>...` | stage one or more files (`.mygitignore` respected) |
+| `add <path>...` | stage files; a directory stages everything under it, `.` stages all, `-A`/`--all` alias `.` (`.mygitignore` respected) |
 | `commit -m <msg>` | snapshot the staging area |
 | `log [--oneline]` | walk the commit chain, newest first |
 | `diff [--staged]` | git-style line diff with `@@` hunk headers: tree vs index, or index vs HEAD |
@@ -122,13 +122,15 @@ nothing to commit, working tree clean
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
+| `restore --staged <file>` | unstage: the index entry goes back to HEAD's version (a newly staged file becomes untracked again); the working tree never moves |
 | `rm [--cached] <file>` | remove a file, staging the deletion |
 | `stash` | park tracked changes and reset to HEAD; `stash list`, `pop`/`apply` and `drop` manage the stack |
 | `show <hash|tag>` | inspect one commit, with file sizes |
 | `version` | print the version |
 
 Checkout refuses to run over unstaged changes, `rm` refuses when the file
-differs from the index, merges refuse over a dirty tree, and diverged
+differs from the index, `restore --staged` refuses on an unresolved merge
+conflict, merges refuse over a dirty tree, and diverged
 histories with no common ancestor are refused as unrelated — the tool
 would rather stop than quietly destroy work. `mygit stash` is the way out
 of that guard: park tracked changes, merge or pull a branch, then pop the
@@ -252,11 +254,11 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 266 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 316 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, branch, merge, tag,
 restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
-bad clone sources),
+bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
 printed, pinning tests for the diff hunk grouping, the real SGR color
 codes, the ISO commit dates, the same-second commit collision, and the
