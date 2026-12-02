@@ -8,17 +8,20 @@ through it. The companion documents cover the other halves of the story:
 ## The shape of the program
 
 MyGit is deliberately a *library-less* C++17 program: no libgit2, no zlib,
-no bundled dependency — the SHA-256 implementation, the diff algorithm and
-the three-way merge are part of the tree. Everything lives in eight files:
+no bundled dependency — the SHA-256 implementation, the diff algorithm, the
+three-way merge and the blame walk are part of the tree. Everything lives
+in nine source files and a handful of headers:
 
 | File | Responsibility | ~LOC |
 | --- | --- | --- |
-| `src/main.cpp` | argv dispatch, exit codes, help text | ~160 |
-| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~110 |
-| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1090 |
-| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~630 |
+| `src/main.cpp` | argv dispatch, exit codes, help text | ~215 |
+| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~140 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1360 |
+| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~635 |
+| `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |
+| `src/Blame.cpp` | the blame engine plus the `blame` command layer | ~320 |
 | `src/Merge.cpp` | line-level three-way merge with conflict markers | ~230 |
-| `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff` and merge | ~240 |
+| `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff`, merge and blame | ~240 |
 | `src/SHA256.cpp` | FIPS 180-4 hash, hand-rolled | ~100 |
 | `include/Term.hpp` | ANSI colors, TTY detection, `MYGIT_COLOR` override | ~50 |
 
@@ -30,9 +33,13 @@ flowchart TD
     M --> T["term namespace<br/>(Term.hpp)"]
     G --> O["object store + index<br/>(MyGit.cpp)"]
     G --> R["refs, tags, merge<br/>(Refs.cpp)"]
+    G --> S["stash stack<br/>(Stash.cpp)"]
+    G --> B["blaming::blame<br/>(Blame.cpp)"]
     O --> H["hashing::sha256_hex<br/>(SHA256.cpp)"]
     O --> D["diffing::hunks<br/>(Diff.cpp)"]
     R --> MG["merging::three_way<br/>(Merge.cpp)"]
+    S --> MG
+    B --> D
     MG --> D
     O --> T
     R --> T
@@ -40,7 +47,7 @@ flowchart TD
     classDef cli fill:#1a1b26,color:#e8e8e8,stroke:#555
     classDef core fill:#e8e8e8,color:#1a1b26,stroke:#999
     class M cli
-    class G,O,R,MG core
+    class G,O,R,S,B,MG core
 ```
 
 `main.cpp` is the only file that knows about `argc`/`argv`; the `MyGit`

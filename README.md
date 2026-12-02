@@ -113,6 +113,7 @@ nothing to commit, working tree clean
 | `commit -m <msg>` | snapshot the staging area |
 | `log [--oneline]` | walk the commit chain, newest first |
 | `diff [--staged]` | git-style line diff with `@@` hunk headers: tree vs index, or index vs HEAD |
+| `blame <file> [rev]` | who last touched each line of the committed file; merges credit the branch commits, an optional branch/tag/commit looks back in time |
 | `status` | staged, unstaged and untracked changes |
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
 | `checkout <name>` | switch to a branch or tag, or detach at a commit |
@@ -137,7 +138,13 @@ of that guard: park tracked changes, merge or pull a branch, then pop the
 changes back — the pop reuses the merge engine, so a tree that moved since
 the stash auto-merges and touching edits conflict honestly. Diffs render
 git-style: cyan
-`@@` hunk headers, red removals, green additions. Merging diverged branches
+`@@` hunk headers, red removals, green additions. `blame <file>` prints
+every line with the commit that last touched it (`hash (date) n) line`),
+and it reads merges the way the merge engine built them: a branch's edits
+keep that branch's commits as their authors, untouched lines stay with
+their original commit, and only conflict resolutions credit the merge
+itself; an optional branch, tag or commit blames history as it stood
+there. Merging diverged branches
 leaves `<<<<<<< HEAD ... ======= ... >>>>>>> branch` markers around each
 conflicting cluster, an `Unmerged paths:` section in `status`, and a
 nonzero exit until every path is staged with `add` (or removed with `rm`);
@@ -226,6 +233,11 @@ Saying this up front, since it is a learning project:
   `stash@{n}` indexing — only the newest entry pops.
 - Empty directories are never tracked; the index only knows files.
 - The diff and index tables are in-memory; huge files will hurt.
+- Blame reports committed content (HEAD's or an explicit revision's),
+  never the working tree — a drifted file gets a stderr note pointing at
+  `diff`. It aligns bytes, not renames: a copied file blames the commit
+  that wrote the copy, and past the same size ceiling diff uses, a
+  parent edge degrades to "this commit rewrote the file".
 
 Things I'd like to get to eventually live in the
 [open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the next
@@ -254,16 +266,19 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 316 end-to-end checks in a throwaway directory — the
-happy path (init, clone, add, commit, diff, show, log, branch, merge, tag,
-restore, checkout, cat-file) plus the error paths (double init, missing
+`scripts/test.sh` runs 341 end-to-end checks in a throwaway directory — the
+happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
+tag, restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
 bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
 printed, pinning tests for the diff hunk grouping, the real SGR color
-codes, the ISO commit dates, the same-second commit collision, and the
+codes, the ISO commit dates, the same-second commit collision, the
 three-way merge: auto-resolved edits, conflict markers, resolution and
-abort semantics, two-parent history and the dirty-tree guard. One
+abort semantics, two-parent history and the dirty-tree guard, and blame:
+merge attribution on both sides, conflict resolutions credited to the
+merge commit, older revisions by hash and tag, and the drift note
+landing on stderr only. One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:

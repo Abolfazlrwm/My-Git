@@ -218,6 +218,32 @@ line counts multiply past the table budget get a notice instead of a
 stall. Colors (red removals, green additions, cyan headers) appear only
 when stdout is a terminal.
 
+## Blame
+
+`blame` answers "which commit last touched each line" by threading every
+line of the file downward through history. The walk collects every commit
+reachable from the revision into children-before-parents order (post-order
+DFS over the parent edges, reversed), so each commit is visited exactly
+once with its complete set of still-unknown lines — no reliance on
+timestamps sorting topologically. At each visit a line diff against each
+parent splits the set: lines the parent already carries keep traveling
+(re-indexed into the parent's blob by the LCS ops), lines no parent
+carries retire and are credited to the current commit. Merge commits
+split their pending set across both parents — first parent wins a line
+both sides carry — so a branch's edits credit the branch's commits and
+only genuinely merge-introduced lines (conflict resolutions) belong to
+the merge commit. Two guard rails: identical blobs pass the whole set
+through untouched (an empty op list must not read as "nothing shared"),
+and the same 16M-cell ceiling diff uses degrades a too-large edge to
+"this commit rewrote the file". Output is
+`<hash7> (<date> <minute>) <n>) <line>`, with the line-number column
+right-aligned to the widest number and hashes painted like `log`'s;
+blame always reports committed content, and a working tree that drifted
+gets a stderr note rather than polluted stdout. The engine
+(`include/Blame.hpp`, `src/Blame.cpp`) is store-agnostic: it reads
+commits and blobs through two callbacks, like the diffing and merging
+engines before it.
+
 ## Hooks
 
 `init` creates an empty `hooks/` directory. When `.mygit/hooks/pre-commit`

@@ -4,6 +4,53 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.10.0] - 2026-12-03
+
+### Added
+
+- **`blame <file> [rev]`** — per-line authorship: every line of the
+  committed file printed with the newest commit whose version contains
+  it (`<hash7> (<date> <minute>) <n>) <line>`, the line-number column
+  right-aligned to the widest number, hashes painted like `log`'s when
+  stdout is a terminal). The attribution is merge-aware: each side's
+  edits credit the branch commits that wrote them, untouched lines keep
+  their original authors, and only lines no parent carries — conflict
+  resolutions — credit the merge commit itself. The optional revision
+  (branch, tag, hash or a unique prefix) blames history as it stood at
+  that point.
+- **The blame engine** (`include/Blame.hpp`, `src/Blame.cpp`) is
+  store-agnostic like the diffing and merging engines before it: it
+  reads commits and blobs through two callbacks. The walk orders the
+  reachable history children-before-parents (post-order DFS, reversed)
+  so each commit's pending line set is complete when its turn comes, and
+  carries two honest guard rails: identical blobs pass every line
+  through untouched, and past the same 16M-cell ceiling diff uses, a
+  parent edge degrades to "this commit rewrote the file".
+- Blame reports committed content, like `git blame HEAD -- <file>`: a
+  working tree that drifted gets a note on stderr pointing at `diff`,
+  so pipes and captured output stay clean. Guards mirror the rest of
+  the tool — untracked files, unknown revisions, unborn branches and
+  pre-commit repositories all refuse with specific wording and nonzero
+  exits.
+
+### Changed
+
+- `help`, the README command table, the shell completion command list
+  and docs/ARCHITECTURE.md's file table (which had drifted: the stash
+  module was missing and several counts stale) all include the new
+  command and the true module list.
+
+### Tests
+
+- 25 new checks (316 → 341): linear attribution, the ten-line number
+  column, blaming at a hash and at a tag, a file born mid-history,
+  merge attribution on both sides, the conflict-resolution line
+  belonging to the merge commit, guards and exit codes, and the
+  stderr/stdout split of the drift note. One of them caught a real
+  bug before it could ship: identical blobs on a parent edge produced
+  an empty diff op list, which read as "nothing shared" and would have
+  credited untouched files to whichever commit sat nearest HEAD.
+
 ## [1.9.0] - 2026-12-03
 
 ### Added
