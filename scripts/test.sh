@@ -892,6 +892,158 @@ cd "$WORK/cloned"
 out=$("$MYGIT" status 2>&1); check "source back to normal after the experiment" "nothing to commit, working tree clean" "$out"
 cd "$WORK"
 
+# ---- staging directories and unstaging ----------------------------------
+# a private repo with real subdirectories: 'add' walks directories and
+# 'restore --staged' unwinds the index without touching the tree
+rm -rf stage-lab
+mkdir stage-lab
+cd stage-lab || exit 1
+"$MYGIT" init >/dev/null
+mkdir -p src/util assets docs
+printf 'int core() { return 0; }\n' > src/core.cpp
+printf 'int util() { return 1; }\n' > src/util/util.cpp
+printf '# guide\n' > docs/guide.md
+printf 'logo\n' > assets/logo.txt
+mkdir build
+printf 'junk\n' > build/out.bin
+printf 'build/\n*.log\n' > .mygitignore
+
+out=$("$MYGIT" add . 2>&1)
+check "dir add stages nested files" "Staged file: src/util/util.cpp" "$out"
+check "dir add stages sibling directories" "Staged file: docs/guide.md" "$out"
+check "dir add stages dotfiles too" "Staged file: .mygitignore" "$out"
+check "dir add stays quiet about ignored files" "0" "$(grep -c Skipping <<<"$out")"
+check_missing "ignored file never reached the store" ".mygit/objects/$(printf 'junk\n' | sha256_stdin)"
+
+out=$("$MYGIT" commit -m "scaffold" 2>&1); check "dir add commit counts files" "5 files" "$out"
+out=$("$MYGIT" show HEAD 2>&1)
+check "nested path is in the commit record" "src/util/util.cpp" "$out"
+out=$("$MYGIT" status 2>&1); check "tree clean after dir add commit" "working tree clean" "$out"
+
+out=$("$MYGIT" add . 2>&1); check "re-adding a committed tree succeeds" "Staged file: src/core.cpp" "$out"
+out=$("$MYGIT" status 2>&1); check "re-add changes nothing" "working tree clean" "$out"
+
+out=$("$MYGIT" add assets/ 2>&1); check "trailing slash still stages" "Staged file: assets/logo.txt" "$out"
+out=$("$MYGIT" add src 2>&1); check "bare directory name stages" "Staged file: src/util/util.cpp" "$out"
+
+# materialization across commits depends on write_file creating parents
+"$MYGIT" branch gone >/dev/null          # gone sits at the pre-deep tip
+mkdir -p deep/nested
+printf 'deep file\n' > deep/nested/file.txt
+"$MYGIT" add deep >/dev/null
+"$MYGIT" commit -m "deep file" >/dev/null
+"$MYGIT" checkout gone >/dev/null 2>&1
+check_missing "leaving removes the nested file" "deep/nested/file.txt"
+"$MYGIT" checkout master >/dev/null
+check_file "coming back recreates it" "deep/nested/file.txt"
+out=$(cat deep/nested/file.txt); check "recreated nested file has content" "deep file" "$out"
+
+# clone must materialize nested paths too
+rm -rf stage-clone
+"$MYGIT" clone . stage-clone >/dev/null 2>&1
+check_file "clone materializes nested paths" "stage-clone/src/util/util.cpp"
+out=$(cat stage-clone/src/util/util.cpp); check "cloned nested file intact" "int util()" "$out"
+rm -rf stage-clone
+
+# ---- restore --staged: unwind the index, never the tree ----
+printf 'brand new\n' > fresh.txt
+"$MYGIT" add fresh.txt >/dev/null
+out=$("$MYGIT" status 2>&1); check "staged new file is in the index" "new file:   fresh.txt" "$out"
+out=$("$MYGIT" restore --staged fresh.txt 2>&1)
+check "unstage announces itself" "Unstaged 'fresh.txt'" "$out"
+check_file "unstage keeps the file on disk" "fresh.txt"
+out=$("$MYGIT" restore --staged fresh.txt 2>&1)
+check "re-unstaging a removed entry refused" "did not match any staged file" "$out"
+"$MYGIT" restore --staged fresh.txt >/dev/null 2>&1; rc=$?; expect_fail "re-unstage exits nonzero" "$rc"
+out=$("$MYGIT" status 2>&1)
+check "unstaged new file is untracked again" "Untracked files:" "$out"
+check "no staged section left for it" "0" "$(grep -c 'new file:' <<<"$out")"
+
+printf 'int core() { return 7; }\n' > src/core.cpp
+"$MYGIT" add src/core.cpp >/dev/null
+out=$("$MYGIT" diff --staged 2>&1); check "staged edit visible first" "+int core() { return 7; }" "$out"
+out=$("$MYGIT" restore --staged src/core.cpp 2>&1)
+check "unstage of an edit announces itself" "Unstaged 'src/core.cpp'" "$out"
+out=$("$MYGIT" diff --staged 2>&1); check_empty "index is back at HEAD" "$out"
+out=$(cat src/core.cpp); check "working tree kept the edit" "return 7" "$out"
+out=$("$MYGIT" status 2>&1); check "the edit shows as unstaged" "Changes not staged for commit:" "$out"
+
+# a tracked file's unstage is idempotent: the entry sits at HEAD already
+"$MYGIT" restore --staged src/core.cpp >/dev/null 2>&1
+out=$("$MYGIT" status 2>&1); check "idempotent unstage still clean" "nothing added to commit" "$out"
+out=$("$MYGIT" restore --staged never-staged.txt 2>&1)
+check "unstage of an unknown file refused" "did not match any staged file" "$out"
+"$MYGIT" restore --staged never-staged.txt >/dev/null 2>&1; rc=$?; expect_fail "unknown unstage exits nonzero" "$rc"
+
+# ---- unstage vs a conflicted merge ----
+# the unstage battery deliberately left src/core.cpp edited and fresh.txt
+# untracked: put the tree back so checkout and commit can move again
+"$MYGIT" restore src/core.cpp >/dev/null
+rm fresh.txt
+printf '1\n2\n3\n' > conf.txt
+"$MYGIT" add conf.txt >/dev/null
+"$MYGIT" commit -m "conf base" >/dev/null
+"$MYGIT" checkout -b rival >/dev/null
+printf '1\nRIVAL\n3\n' > conf.txt
+"$MYGIT" add conf.txt >/dev/null
+"$MYGIT" commit -m "rival edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf '1\nMASTER\n3\n' > conf.txt
+"$MYGIT" add conf.txt >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+"$MYGIT" merge rival >/dev/null 2>&1
+out=$("$MYGIT" restore --staged conf.txt 2>&1)
+check "unstage refuses an unresolved conflict" "unresolved merge conflict" "$out"
+"$MYGIT" restore --staged conf.txt >/dev/null 2>&1; rc=$?; expect_fail "conflicted unstage exits nonzero" "$rc"
+"$MYGIT" merge --abort >/dev/null 2>&1
+out=$("$MYGIT" status 2>&1); check "abort after refused unstage is clean" "working tree clean" "$out"
+"$MYGIT" branch -d rival >/dev/null
+
+# ---- refusing to stage nothing ----
+mkdir void
+out=$("$MYGIT" add void 2>&1)
+check "empty directory refused" "holds nothing to stage" "$out"
+"$MYGIT" add void >/dev/null 2>&1; rc=$?; expect_fail "empty directory exits nonzero" "$rc"
+mkdir allignored
+printf 'noise\n' > allignored/trace.log
+out=$("$MYGIT" add allignored 2>&1)
+check "fully ignored directory refused" "holds nothing to stage" "$out"
+"$MYGIT" add allignored >/dev/null 2>&1; rc=$?; expect_fail "fully ignored directory exits nonzero" "$rc"
+out=$("$MYGIT" add missing-dir 2>&1); check "missing path reports not found" "not found" "$out"
+"$MYGIT" add >/dev/null 2>&1; rc=$?; expect_fail "bare add exits nonzero" "$rc"
+out=$("$MYGIT" add 2>&1); check "bare add explains itself" "'mygit add .' stages everything" "$out"
+
+# '-A' is an alias for '.'
+printf 'alias staged\n' > viaflag.txt
+out=$("$MYGIT" add -A 2>&1); check "add -A stages everything" "Staged file: viaflag.txt" "$out"
+"$MYGIT" restore --staged viaflag.txt >/dev/null
+printf 'alias staged\n' > viaflag.txt
+out=$("$MYGIT" add --all 2>&1); check "add --all alias too" "Staged file: viaflag.txt" "$out"
+
+# a nested repository's store must never leak into the parent index; it
+# runs last because the sub/.mygit files stay untracked by design
+mkdir -p sub
+(
+    cd sub || exit 1
+    "$MYGIT" init >/dev/null
+    echo "inner" > y.txt
+    "$MYGIT" add y.txt >/dev/null
+    "$MYGIT" commit -m "inner" >/dev/null
+)
+out=$("$MYGIT" add . 2>&1)
+check "nested repo file is stageable" "Staged file: sub/y.txt" "$out"
+check "nested store never gets staged" "0" "$(grep -c 'Staged file: sub/\.mygit' <<<"$out")"
+"$MYGIT" commit -m "with sub" >/dev/null
+out=$("$MYGIT" status 2>&1)
+check "nested store shows as untracked, not staged" "nothing added to commit" "$out"
+
+# bare restore explains itself instead of falling to usage
+"$MYGIT" restore >/dev/null 2>&1; rc=$?; expect_fail "bare restore exits nonzero" "$rc"
+out=$("$MYGIT" restore 2>&1); check "bare restore explains itself" "requires a file" "$out"
+"$MYGIT" restore --staged >/dev/null 2>&1; rc=$?; expect_fail "flag without a file exits nonzero" "$rc"
+
+cd "$WORK"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
