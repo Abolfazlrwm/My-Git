@@ -38,6 +38,9 @@ public:
     bool remove_staged(const std::string &filename);
     bool remove_file(const std::string &filename);
     bool restore(const std::string &filename);
+    // 'restore --staged': the index entry goes back to HEAD's version (or
+    // away entirely for a newly staged file); the working tree never moves
+    bool unstage(const std::string &filename);
 
     bool create_branch(const std::string &name);
     bool list_branches();
@@ -86,6 +89,10 @@ private:
 
     std::map<std::string, std::string> load_index();
     void save_index(const std::map<std::string, std::string> &index);
+    // one file into the object store and the caller's index snapshot; the
+    // explicit-file and the directory-walk paths of add() both funnel here
+    bool stage_file(const std::string &path,
+                    std::map<std::string, std::string> &index);
     void save_commit_object(const Commit &commit);
     Commit load_commit_object(const std::string &hash);
     std::string get_head_commit_hash();

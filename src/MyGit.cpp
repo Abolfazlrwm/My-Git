@@ -174,12 +174,76 @@ bool MyGit::add(const string &filename)
         return false;
     }
 
+    // '-A' and '--all' are aliases for '.', like git
+    if (filename == "-A" || filename == "--all")
+        return add(".");
+
+    // one stat decides both questions: is it there, and is it a directory
+    struct stat info;
+    if (stat(filename.c_str(), &info) != 0)
+    {
+        cerr << "Error: File '" << filename << "' not found." << endl;
+        return false;
+    }
+    if (info.st_mode & S_IFDIR)
+    {
+        // a directory argument stages every regular file under it. Paths
+        // land in the index relative to the repository root with '/'
+        // separators - the same spelling status, commits and checkout use
+        // on every platform. Ignored files are skipped quietly, like git's
+        // bulk adds; the store is never walked into, at any depth, so a
+        // nested repository's .mygit cannot leak into the index either.
+        namespace fs = std::filesystem;
+        error_code ec;
+        set<string> candidates;
+        for (auto it = fs::recursive_directory_iterator(fs::path(filename), fs::directory_options::skip_permission_denied, ec);
+             it != fs::recursive_directory_iterator(); it.increment(ec))
+        {
+            if (ec)
+                break;
+            fs::path p = it->path();
+            if (it->is_directory(ec))
+            {
+                if (p.filename() == root_dir)
+                    it.disable_recursion_pending(); // the store, never staged
+                continue;
+            }
+            string path = p.string();
+            // strip the "./" or ".\" prefix a root walk starts with, then
+            // fold separators to the '/' the index is written in
+            if (path.rfind("./", 0) == 0 || path.rfind(".\\", 0) == 0)
+                path = path.substr(2);
+            std::replace(path.begin(), path.end(), '\\', '/');
+            if (is_ignored(path))
+                continue;
+            candidates.insert(path); // sorted, so the output is deterministic
+        }
+        if (candidates.empty())
+        {
+            cerr << "error: '" << filename << "' holds nothing to stage - the"
+                 << " directory is empty or every file matches .mygitignore."
+                 << endl;
+            return false;
+        }
+        auto index = load_index();
+        for (const string &path : candidates)
+        {
+            if (!stage_file(path, index))
+                return false;
+        }
+        save_index(index);
+        return true;
+    }
+
     if (is_ignored(filename))
     {
         cout << "Skipping '" << filename << "': matched by .mygitignore" << endl;
         return true;
     }
 
+    // the single-file path keeps the exact operation order the tool has
+    // always used - reordering load/save around the file read measurably
+    // slowed re-adding a large unchanged tree (see docs/BENCHMARKS.md)
     string content = read_file(filename);
     if (content.empty() && fstream(filename).fail())
     {
@@ -196,6 +260,22 @@ bool MyGit::add(const string &filename)
     // staging a conflicted path is how a merge conflict gets resolved
     resolve_conflict(filename);
     cout << "Staged file: " << filename << endl;
+    return true;
+}
+
+// one file into the object store and the caller's index snapshot. The
+// directory walk of add() funnels through here: it loads the index once,
+// stages every candidate, and saves once - a bulk add pays the index
+// read/write a single time instead of once per file
+bool MyGit::stage_file(const string &path, map<string, string> &index)
+{
+    string content = read_file(path);
+    string file_hash = hash_content(content);
+    write_file(objects_dir + "/" + file_hash, content);
+    index[path] = file_hash;
+    // staging a conflicted path is how a merge conflict gets resolved
+    resolve_conflict(path);
+    cout << "Staged file: " << path << endl;
     return true;
 }
 
@@ -535,6 +615,20 @@ string MyGit::read_file(const string &path)
 void MyGit::write_file(const string &path, const string &content)
 {
     ofstream f(path.c_str(), ios::binary);
+    if (!f)
+    {
+        // a missing parent directory is the realistic cause: materializing
+        // nested paths ('checkout' restoring src/util/app.cpp, clone's
+        // tree write-out, a conflicted merge file) creates it on demand
+        // and retries. Zero extra syscalls on the common store write.
+        namespace fs = std::filesystem;
+        fs::path parent = fs::path(path).parent_path();
+        if (!parent.empty() && parent != ".")
+        {
+            create_dir(parent.generic_string());
+            f.open(path.c_str(), ios::binary);
+        }
+    }
     f << content;
 }
 
@@ -1108,6 +1202,48 @@ bool MyGit::restore(const string &filename)
 
     write_file(filename, read_file(objects_dir + "/" + it->second));
     cout << "Restored '" << filename << "' from HEAD" << endl;
+    return true;
+}
+
+bool MyGit::unstage(const string &filename)
+{
+    if (!repo_exists())
+    {
+        cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return false;
+    }
+
+    // an unresolved conflict needs a resolution (add) or an abort, not an
+    // unstage that would hide the path from status's Unmerged section while
+    // the merge state still points at it
+    for (const auto &conflict : load_conflicts())
+    {
+        // the pairs are (kind, path): "content conf.txt"
+        if (conflict.second == filename)
+        {
+            cerr << "error: '" << filename << "' is an unresolved merge conflict;"
+                 << " stage a resolution with 'mygit add' or run"
+                 << " 'mygit merge --abort'." << endl;
+            return false;
+        }
+    }
+
+    auto index = load_index();
+    auto entry = index.find(filename);
+    if (entry == index.end())
+    {
+        cerr << "error: '" << filename << "' did not match any staged file." << endl;
+        return false;
+    }
+
+    Commit head = load_commit_object(get_head_commit_hash());
+    auto in_head = head.files.find(filename);
+    if (in_head != head.files.end())
+        index[filename] = in_head->second; // back to the committed version
+    else
+        index.erase(entry); // a newly staged file goes back to untracked
+    save_index(index);
+    cout << "Unstaged '" << filename << "'" << endl;
     return true;
 }
 
