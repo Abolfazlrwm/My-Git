@@ -31,6 +31,17 @@ uses [Semantic Versioning](https://semver.org).
   error paths, the basename default, and the mid-merge source cloning
   clean while the source keeps its state.
 
+### Fixed
+
+- **`status` on Windows listed the store as untracked**: the untracked
+  scan skipped `./.mygit` by string comparison, which only works on the
+  POSIX spelling — Windows paths arrive as `.\.mygit\HEAD` and were
+  reported as untracked files, on every `status` run in a repository.
+  The skip now compares path components, and untracked names are
+  normalized to the `/` separators the index uses. Found by the clone
+  battery's first clean-status check, which is the only one that pins
+  untracked output on Windows.
+
 ## [1.7.0] - 2026-12-02
 
 ### Added

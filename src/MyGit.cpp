@@ -787,16 +787,24 @@ bool MyGit::status()
     {
         if (ec)
             break;
+        fs::path p = it->path();
         if (it->is_directory(ec))
         {
-            string dir = it->path().string();
-            if (dir == "./" + root_dir || dir == "." + root_dir)
+            // the store, one component deep, never gets walked into. The
+            // spelling differs per platform ("./.mygit" vs ".\.mygit"),
+            // so compare the last component and the parent, not the string
+            fs::path parent = p.parent_path();
+            if (p.filename() == root_dir && (parent == "." || parent.empty()))
                 it.disable_recursion_pending(); // never walk into the store
             continue;
         }
-        string path = it->path().string();
-        if (path.rfind("./", 0) == 0)
+        string path = p.string();
+        // strip the leading "./" (POSIX) or ".\" (Windows) the iterator
+        // starts with, then fold separators to the '/' the index and the
+        // commit records use
+        if (path.rfind("./", 0) == 0 || path.rfind(".\\", 0) == 0)
             path = path.substr(2);
+        std::replace(path.begin(), path.end(), '\\', '/');
         if (reported.count(path) || idx.count(path) || head.files.count(path))
             continue;
         if (is_ignored(path))
