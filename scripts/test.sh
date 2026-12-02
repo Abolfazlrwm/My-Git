@@ -636,9 +636,9 @@ out=$("$MYGIT" stash drop 2>&1); check "drop on an empty stack refused" "No stas
 printf 'aaa\nbbb\nccc\nddd\neee\nfff\nggg\nhhh\niii\njjj\n' > multi.txt
 "$MYGIT" add multi.txt >/dev/null
 "$MYGIT" commit -m "multi base" >/dev/null
-sed -i 's/aaa/AAA-stashed/' multi.txt
+printf 'AAA-stashed\nbbb\nccc\nddd\neee\nfff\nggg\nhhh\niii\njjj\n' > multi.txt
 "$MYGIT" stash >/dev/null
-sed -i 's/jjj/JJJ-dirty/' multi.txt
+printf 'aaa\nbbb\nccc\nddd\neee\nfff\nggg\nhhh\niii\nJJJ-dirty\n' > multi.txt
 out=$("$MYGIT" stash pop 2>&1); check "diverged pop auto-merges" "Auto-merging multi.txt" "$out"
 out=$(head -1 multi.txt); check "stashed top edit applied" "AAA-stashed" "$out"
 out=$(tail -1 multi.txt); check "local bottom edit survived" "JJJ-dirty" "$out"
@@ -646,9 +646,10 @@ out=$(tail -1 multi.txt); check "local bottom edit survived" "JJJ-dirty" "$out"
 "$MYGIT" commit -m "both edits" >/dev/null
 
 # touching the same lines conflicts, keeps the entry, exits nonzero
-sed -i 's/ccc/CCC-stash-side/' multi.txt
+# (full rewrites, not sed -i: BSD sed rejects GNU-style in-place edits)
+printf 'AAA-stashed\nbbb\nCCC-stash-side\nddd\neee\nfff\nggg\nhhh\niii\nJJJ-dirty\n' > multi.txt
 "$MYGIT" stash >/dev/null
-sed -i 's/ccc/CCC-dirty-side/' multi.txt
+printf 'AAA-stashed\nbbb\nCCC-dirty-side\nddd\neee\nfff\nggg\nhhh\niii\nJJJ-dirty\n' > multi.txt
 "$MYGIT" stash pop >/dev/null 2>&1; rc=$?; expect_fail "conflicting pop exits nonzero" "$rc"
 out=$(grep -c "<<<<<<< Updated upstream" multi.txt); check "pop writes conflict markers" "1" "$out"
 out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "conflicted pop keeps the entry" "1" "$out"
