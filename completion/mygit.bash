@@ -20,6 +20,8 @@ _mygit()
         commit) COMPREPLY=($(compgen -W "-m" -- "$cur")); return ;;
         log)    COMPREPLY=($(compgen -W "--oneline" -- "$cur")); return ;;
         diff)   COMPREPLY=($(compgen -W "--staged" -- "$cur")); return ;;
+        add)    COMPREPLY=($(compgen -W "-A --all" -- "$cur")); return ;;
+        restore) COMPREPLY=($(compgen -W "--staged" -- "$cur")); return ;;
         rm)     COMPREPLY=($(compgen -W "--cached" -- "$cur")); return ;;
         branch) COMPREPLY=($(compgen -W "-d -D" -- "$cur")); return ;;
         tag)    COMPREPLY=($(compgen -W "-d" -- "$cur")); return ;;

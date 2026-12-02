@@ -4,6 +4,54 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.9.0] - 2026-12-03
+
+### Added
+
+- **Directory-aware `add`** (the most-typed command in real git, until
+  now the only way to stage was naming every file): `mygit add src`
+  stages every file under `src/`, `mygit add .` stages the whole tree,
+  and `-A`/`--all` alias `.`. Paths land in the index relative to the
+  repository root with `/` separators — the same spelling `status`,
+  commits and checkout already use — so nested files materialize
+  correctly across `checkout`, `clone` and `stash` on every platform.
+  Ignored files are skipped quietly, like git's bulk adds; the object
+  store is never walked into, at any depth, so a nested repository's
+  own `.mygit/` cannot leak into the parent index; a directory that
+  holds nothing stageable (empty, or fully ignored) refuses with an
+  error instead of doing nothing silently. Bulk adds load and save the
+  index once for the whole walk, not once per file.
+- **`restore --staged <file>...`** — the other half of the staging
+  loop: the index entry goes back to the HEAD version, and a newly
+  staged file becomes untracked again, while the working tree never
+  moves. Refuses on an unresolved merge conflict (resolve with `add`
+  or back out with `merge --abort` — unstaging would hide the path
+  from `status`'s Unmerged section while the merge state still points
+  at it), reports `did not match any staged file` for unknown paths,
+  and is idempotent for tracked files.
+- **`add` and `restore` without arguments now explain themselves**
+  (`'mygit add .' stages everything`, `'--staged' unstages instead`)
+  and exit nonzero, instead of falling into the generic usage error.
+- **`write_file` materializes parent directories on demand** — the
+  first time `checkout`, `clone` or `restore` writes a nested path the
+  containing directory is created; before this release a nested file
+  could silently fail to appear. Zero extra syscalls on the common
+  flat store write (the retry only runs when the open fails).
+
+### Changed
+
+- The single-file `add` path keeps its exact operation order; the
+  benchmark shows no regression (`re-add-unchanged` stays at its
+  documented level), and bulk adds get cheaper per file.
+
+### Tests
+
+- 50 new checks (266 → 316): directory adds (nested keys, dotfiles,
+  `.`/`-A`/`--all`, trailing slash, quiet ignore handling, the nested
+  store that must never leak in), nested-path materialization across
+  `checkout` and `clone`, and every `restore --staged` path including
+  the conflict refusal and both usage errors.
+
 ## [1.8.0] - 2026-12-02
 
 ### Added

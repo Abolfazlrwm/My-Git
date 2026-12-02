@@ -81,12 +81,17 @@ rules are pinned without a repository in sight. Hooks have one too:
 veto, pass-through, output visibility, the non-executable refusal,
 post-commit fire-and-forget, the merge auto-commit staying hook-free,
 and a veto during a merge-concluding commit leaving the merge state
-intact for a retry.
+intact for a retry. Staging has its own battery as well: directory adds
+(nested keys, dotfiles, `.`/`-A`/`--all`, quiet ignore handling, the
+nested-repo store that must never leak in), materialization of nested
+paths across checkout and clone, and every `restore --staged` path —
+new file, modified file, unknown file, and the refusal while a merge
+conflict is unresolved.
 
 ### Sanitizers
 
 CI has a job that rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer
-and runs the full suite again — the same 266 checks, watching for memory
+and runs the full suite again — the same 316 checks, watching for memory
 errors and UB instead of output strings. To reproduce it locally:
 
 ```bash
