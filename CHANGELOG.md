@@ -16,8 +16,9 @@ uses [Semantic Versioning](https://semver.org).
   git. `post-commit` fires after a success; its exit code is ignored.
 - **POSIX discipline**: an existing but non-executable `pre-commit`
   refuses the commit with git's `error: cannot run ...` wording, so a
-  half-installed hook never silently passes. Windows hooks run through
-  `cmd.exe` (`.bat`/`.cmd`/`.exe` work; there is no exec bit to check).
+  half-installed hook never silently passes. Windows runs hooks through
+  `sh` exactly like Git for Windows — the same POSIX scripts work there,
+  and a missing `sh` refuses the commit instead of failing silently.
 - **Faithful to git's hook scoping**: the auto-commit a clean
   `mygit merge` creates runs no hooks, while the `mygit commit` that
   concludes a conflicted merge does pass the gate. A vetoed commit
@@ -26,7 +27,8 @@ uses [Semantic Versioning](https://semver.org).
   hook and re-running `mygit commit` concludes it with both parents.
 - `help` now mentions the hooks, and docs gained a Hooks section
   (docs/CONFIGURATION.md) with a four-line lint-gate example.
-- The test suite grows from 219 to 239 checks: veto, pass-through,
+- The test suite grows from 219 to 239 checks (237 on Windows, where the
+  exec-bit refusal is meaningless): veto, pass-through,
   output visibility, the non-executable refusal, post-commit
   fire-and-forget, the merge auto-commit staying hook-free, and the
   merge-concluding veto leaving `.mygit/MERGE_HEAD` intact for a retry.
