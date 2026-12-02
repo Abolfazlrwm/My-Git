@@ -16,7 +16,8 @@ all of the code first.
 ├── index        # staging area: path -> object hash, one entry per line
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
-└── conflicts    # unmerged paths of a merge in progress: "<kind> <path>" per line
+├── conflicts    # unmerged paths of a merge in progress: "<kind> <path>" per line
+└── stash        # parked working trees: one stash-commit id per line, newest first
 ```
 
 ## Objects
@@ -125,6 +126,26 @@ rather than guessing.
    two-parent merge commit and clears the state. `merge --abort` restores
    the pre-merge tree instead — refusing first if the tree carries
    changes unrelated to the merge, so nothing unrelated is discarded.
+
+## Stash
+
+`mygit stash` parks the tracked working tree and resets to HEAD in one
+step. Each entry is a real commit object — parent = HEAD at save time,
+message `WIP on <branch>: <hash> <subject>`, tree = the exact working
+tree content — stored in `commits/` like any other commit. The stack of
+ids lives in `.mygit/stash`, one line per entry, newest first; because
+stash commits are unreachable from HEAD, `log` never shows them.
+
+Popping reuses the merge engine with a different base/ours/theirs
+triple: base = the stash's parent snapshot, ours = the current working
+tree, theirs = the parked tree. A tree that moved since the stash
+therefore auto-merges (`Auto-merging <path>`), touching edits leave
+git's own stash-pop markers (`<<<<<<< Updated upstream` /
+`>>>>>>> Stashed changes`), a conflicted pop exits 1 and keeps the
+entry, and an untracked file in the way refuses the whole pop before
+anything is written. Two plain trades from git's richer model: staged
+and unstaged edits park together as one snapshot, and popped changes
+come back unstaged.
 
 ## Commits
 

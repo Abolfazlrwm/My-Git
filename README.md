@@ -6,12 +6,12 @@ MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init`, `add`, `commit`, `log`, `diff`, `status`, `branch`, `merge`, `tag`,
-`checkout`, `show`, `restore`, `rm` — including three-way merges with
+`checkout`, `show`, `restore`, `rm`, `stash` — including three-way merges with
 git-style conflict markers when branches diverge.
 
 It is not a git replacement and it is not trying to be one — no remotes, no
 clone, no packfiles. It is a from-scratch implementation of the core ideas in
-about 2,400 lines of C++17 with no external libraries, down to the SHA-256
+about 2,800 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -118,13 +118,18 @@ nothing to commit, working tree clean
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
 | `rm [--cached] <file>` | remove a file, staging the deletion |
+| `stash` | park tracked changes and reset to HEAD; `stash list`, `pop`/`apply` and `drop` manage the stack |
 | `show <hash|tag>` | inspect one commit, with file sizes |
 | `version` | print the version |
 
 Checkout refuses to run over unstaged changes, `rm` refuses when the file
 differs from the index, merges refuse over a dirty tree, and diverged
 histories with no common ancestor are refused as unrelated — the tool
-would rather stop than quietly destroy work. Diffs render git-style: cyan
+would rather stop than quietly destroy work. `mygit stash` is the way out
+of that guard: park tracked changes, merge or pull a branch, then pop the
+changes back — the pop reuses the merge engine, so a tree that moved since
+the stash auto-merges and touching edits conflict honestly. Diffs render
+git-style: cyan
 `@@` hunk headers, red removals, green additions. Merging diverged branches
 leaves `<<<<<<< HEAD ... ======= ... >>>>>>> branch` markers around each
 conflicting cluster, an `Unmerged paths:` section in `status`, and a
@@ -202,14 +207,15 @@ Saying this up front, since it is a learning project:
 - Commit ids fold in a microsecond timestamp: two commits that share
   parents, message and tree inside the same microsecond would collapse into
   one id — unreachable in practice, but the model allows it.
-- There is no stash. `checkout` protects unstaged changes by refusing, but
-  a stash command would be friendlier.
+- Stash keeps one snapshot per entry: staged and unstaged edits park
+  together, popped changes come back unstaged, and there is no
+  `stash@{n}` indexing — only the newest entry pops.
 - Empty directories are never tracked; the index only knows files.
 - The diff and index tables are in-memory; huge files will hurt.
 
 Things I'd like to get to eventually live in the
 [open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the next
-candidates are rename-aware merges and a stash command.
+candidate is rename-aware merge detection.
 
 ## Documentation
 

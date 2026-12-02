@@ -4,6 +4,37 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.6.0] - 2026-12-02
+
+### Added
+
+- **`stash`** (from the README roadmap): park the tracked working tree and
+  reset to HEAD in one step, then bring the changes back later. Each entry
+  is a real commit object — parent = HEAD at save time, message
+  `WIP on <branch>: <hash> <subject>` — so stash entries ride the same
+  object store as commits and stay invisible to `log` (they are
+  unreachable from HEAD). The stack lives in `.mygit/stash`, newest first.
+- `stash list`, `stash pop`, `stash apply` and `stash drop` manage the
+  stack: pop drops the entry after a clean apply, apply always keeps it,
+  and both refuse on an empty stack with a nonzero exit.
+- **Pop runs on the three-way merge engine** (v1.5's, with git's own
+  labels): base = the stash's parent snapshot, ours = the current working
+  tree, theirs = the parked tree. A tree that moved since the stash
+  auto-merges (`Auto-merging <path>`), touching edits leave
+  `<<<<<<< Updated upstream ... >>>>>>> Stashed changes` markers, a
+  conflicted pop exits nonzero and keeps the entry for another try, and
+  deletions/modify-delete cases resolve like a merge does.
+- A pre-check refuses the whole pop upfront when an untracked file would
+  be overwritten, so a refused pop never half-applies.
+- Guards: save and pop are refused while a merge is in progress, and a
+  corrupt stash entry reports itself instead of crashing.
+- The test suite grows from 182 to 219 checks: park/reset round trips,
+  staged new files and deletions parking, pop on a diverged tree,
+  conflict markers and kept entries, apply/drop semantics, the
+  untracked-impostor refusal, and the mid-merge state-machine guard. The
+  full suite also runs sanitizer-clean under ASan + UBSan, now a
+  permanent CI job.
+
 ## [1.5.0] - 2026-12-02
 
 ### Added
