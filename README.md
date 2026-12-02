@@ -254,7 +254,10 @@ g++ -std=c++17 src/*.cpp -I include -o mygit && bash scripts/test.sh ./mygit
 ```
 
 CI runs the same suite with gcc and clang on Linux, clang on macOS, and
-MinGW g++ plus an MSVC compile check on Windows, on every push.
+MinGW g++ plus an MSVC compile check on Windows, on every push. A sixth
+job rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer and runs
+the whole suite again, so a memory bug in any supported flow fails CI
+rather than a user's terminal.
 
 ## Contributing
 
