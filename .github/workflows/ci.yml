@@ -44,3 +44,15 @@ jobs:
       - name: Smoke run
         shell: bash
         run: ./mygit.exe version
+
+  sanitizers:
+    # every test under AddressSanitizer + UndefinedBehaviorSanitizer: a
+    # memory bug anywhere in the 182 checks fails the build here, not in
+    # a user's terminal. Verified locally on v1.5.0 before adding this job.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build with ASan + UBSan
+        run: make clean && make CXX=g++ CXXFLAGS="-std=c++17 -Wall -Wextra -Wpedantic -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer" mygit
+      - name: Run the suite under sanitizers
+        run: bash scripts/test.sh ./mygit

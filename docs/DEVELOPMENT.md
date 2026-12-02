@@ -77,6 +77,24 @@ histories (against a hand-built second root), and merge-base lookups
 through earlier merge commits. A pure C++ text merge means most merge
 rules are pinned without a repository in sight.
 
+### Sanitizers
+
+CI has a job that rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer
+and runs the full suite again — the same 182 checks, watching for memory
+errors and UB instead of output strings. To reproduce it locally:
+
+```bash
+make clean && make CXX=g++ \
+  CXXFLAGS="-std=c++17 -Wall -Wextra -Wpedantic -g -O1 \
+            -fsanitize=address,undefined -fno-omit-frame-pointer" mygit
+bash scripts/test.sh ./mygit
+```
+
+Any sanitizer report fails the run with a stack trace. The tree is
+expected to stay clean here; a check that only passes without sanitizers
+is a bug. clang++ accepts the same flags if you want leak detail ASan
+does not print under g++.
+
 ## Adding a command: the full walkthrough
 
 The six places a new command touches, using `cat-file` as the reference:
