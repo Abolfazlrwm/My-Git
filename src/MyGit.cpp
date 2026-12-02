@@ -128,8 +128,9 @@ bool MyGit::commit(const string &message)
 // exits nonzero -> the commit is refused (its own output is what the user
 // sees, exactly like git). On POSIX an existing but non-executable hook
 // also refuses the commit, matching git's "cannot run" error. Windows
-// hooks run through cmd.exe, so .bat/.cmd/.exe work and there is no exec
-// bit to check.
+// runs hooks through sh like Git for Windows does - the same POSIX
+// scripts work there; 9009 is cmd.exe's "command not found", meaning no
+// sh on PATH, and that refuses the commit instead of failing silently.
 bool MyGit::run_hook(const string &name)
 {
     const string path = hooks_dir + "/" + name;
@@ -137,7 +138,14 @@ bool MyGit::run_hook(const string &name)
         return true;
 
 #ifdef _WIN32
-    int rc = system(("\"" + path + "\"").c_str());
+    int rc = system(("sh \"" + path + "\"").c_str());
+    if (rc == 9009)
+    {
+        cerr << "error: cannot run " << path
+             << " (no 'sh' on PATH); install Git for Windows or remove it."
+             << endl;
+        return false;
+    }
     return rc == 0;
 #else
     struct stat info;

@@ -10,6 +10,13 @@ trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 export MYGIT_COLOR=never
 
+# the exec-bit refusal is a POSIX concept: git-bash's sh runs scripts
+# regardless of the emulated bit, so those two checks are Linux/macOS only
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) windows=1 ;;
+    *) windows=0 ;;
+esac
+
 pass=0
 fail=0
 check() { # check <description> <expected-substring> <actual-output>
@@ -714,14 +721,16 @@ out=$(cat postlog); check "post-commit side effect" "post: ok" "$out"
 rm -f .mygit/hooks/post-commit
 
 # an existing but non-executable pre-commit refuses the commit, like git's
-# "cannot run" error
-printf 'not executable\n' > .mygit/hooks/pre-commit
-chmod 644 .mygit/hooks/pre-commit
-echo "even more" >> hooked.txt
-"$MYGIT" add hooked.txt >/dev/null
-out=$("$MYGIT" commit -m "blocked" 2>&1); rc=$?
-expect_fail "non-executable pre-commit refuses" "$rc"
-check "refusal explains itself" "cannot run" "$out"
+# "cannot run" error (POSIX only: sh on Windows ignores the emulated bit)
+if [[ "$windows" -eq 0 ]]; then
+    printf 'not executable\n' > .mygit/hooks/pre-commit
+    chmod 644 .mygit/hooks/pre-commit
+    echo "even more" >> hooked.txt
+    "$MYGIT" add hooked.txt >/dev/null
+    out=$("$MYGIT" commit -m "blocked" 2>&1); rc=$?
+    expect_fail "non-executable pre-commit refuses" "$rc"
+    check "refusal explains itself" "cannot run" "$out"
+fi
 
 # the merge auto-commit does not run hooks; explicit commits do
 printf '#!/bin/sh\necho fired >> firings\n' > .mygit/hooks/pre-commit

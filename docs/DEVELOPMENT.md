@@ -70,7 +70,9 @@ Conventions the suite uses (keep them in new tests):
   `shasum`/`openssl`), never trusted from the binary under test.
 
 The suite is plain bash on purpose: no framework, no runner, portable
-enough to run unchanged under MinGW's git-bash. Merge behavior has its
+enough to run unchanged under MinGW's git-bash. Two exec-bit refusal
+checks are POSIX-only (a `uname` guard skips them on Windows, where sh
+runs scripts regardless of the emulated bit). Merge behavior has its
 own battery: clean auto-resolves, conflict markers, resolution via `add`
 and `rm`, `--abort`, modify/delete and add/add conflicts, unrelated
 histories (against a hand-built second root), and merge-base lookups

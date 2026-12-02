@@ -76,8 +76,9 @@ The rules, matching git's behavior:
 - on POSIX the hook must be executable (`chmod +x`); an existing but
   non-executable `pre-commit` refuses the commit with
   `error: cannot run ...`, exactly like git
-- on Windows hooks run through `cmd.exe`, so `.bat`, `.cmd` and `.exe`
-  hooks work
+- on Windows hooks run through `sh`, exactly like Git for Windows — the
+  same POSIX scripts work there; without an `sh` on PATH the hook is
+  refused with `error: cannot run ...` instead of failing silently
 - only explicit commits pass the gate: the auto-commit a clean
   `mygit merge` creates runs no hooks (git does the same), and stash
   entries are not commits through the gate either

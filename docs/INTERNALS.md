@@ -226,7 +226,8 @@ state is written: exit 0 lets the commit through, anything else refuses
 it (the hook's own output is all the user sees, like git). On POSIX the
 file must carry the executable bit — an existing but non-executable
 pre-commit refuses the commit with git's `cannot run` wording; on
-Windows the hook runs through `cmd.exe` and no bit is checked.
+Windows the hook runs through `sh` like Git for Windows does, and a
+missing `sh` refuses the commit rather than failing silently.
 `post-commit` fires after a successful commit and its exit code is
 ignored. Hooks run for explicit commits only: the auto-commit a clean
 merge creates bypasses them (as `git merge` does), and stash entries are
