@@ -3,9 +3,8 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.5.0 adds three-way merge and
-    // two-parent commits
-    constexpr const char *VERSION = "1.5.0";
+    // keep in sync with the release tags; v1.6.0 adds stash
+    constexpr const char *VERSION = "1.6.0";
 }
 
 #endif
