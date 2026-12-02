@@ -86,6 +86,86 @@ bool MyGit::init()
     return true;
 }
 
+// local clone (issue #8): copy an existing repository's store and
+// materialize the working tree of its HEAD. The store is copied verbatim
+// - objects, commits, branches, tags, HEAD - so history and ids survive
+// byte for byte, including objects no ref points at (small repos, no
+// packfiles). Runtime state stays behind on purpose: a mid-merge source
+// stays mid-merge there, the clone starts with no stash stack, an empty
+// hooks dir and a fresh index, matching what git carries over. Network
+// remotes are out of scope by design.
+bool MyGit::clone_repo(const string &src, const string &dst)
+{
+    namespace fs = std::filesystem;
+
+    const fs::path src_path(src);
+    if (!fs::is_directory(src_path / root_dir))
+    {
+        cerr << "fatal: repository '" << src
+             << "' does not exist (no .mygit/ inside)" << endl;
+        return false;
+    }
+
+    // git's default: the destination is the source's basename
+    fs::path dst_path = dst.empty() ? src_path.filename() : fs::path(dst);
+    if (dst_path.empty() || dst_path == ".")
+    {
+        cerr << "fatal: could not infer a destination name; pass one: "
+             << "mygit clone <src> <dst>" << endl;
+        return false;
+    }
+
+    error_code ec;
+    if (fs::exists(dst_path, ec) && !fs::is_empty(dst_path, ec))
+    {
+        cerr << "fatal: destination path '" << dst_path.string()
+             << "' already exists and is not an empty directory." << endl;
+        return false;
+    }
+
+    cout << "Cloning into '" << dst_path.string() << "'..." << endl;
+
+    fs::create_directories(dst_path, ec);
+    fs::copy(src_path / root_dir, dst_path / root_dir,
+             fs::copy_options::recursive, ec);
+    if (ec)
+    {
+        cerr << "fatal: copying " << root_dir << " failed: " << ec.message()
+             << endl;
+        return false;
+    }
+
+    // from here on, relative paths must land inside the clone
+    fs::current_path(dst_path, ec);
+    if (ec)
+    {
+        cerr << "fatal: cannot enter '" << dst_path.string()
+             << "': " << ec.message() << endl;
+        return false;
+    }
+
+    // runtime state is not history: merge-in-progress files, the stash
+    // stack and the index belong to the source checkout; hooks are
+    // per-repo config that git does not carry across either
+    error_code ignore;
+    fs::remove(merge_head_file, ignore);
+    fs::remove(conflicts_file, ignore);
+    fs::remove(stash_file, ignore);
+    fs::remove(index_file, ignore);
+    for (const auto &entry : fs::directory_iterator(hooks_dir, ignore))
+        fs::remove(entry.path(), ignore);
+
+    // materialize the working tree so the clone is immediately usable
+    Commit head = load_commit_object(get_head_commit_hash());
+    for (auto const &item : head.files)
+        write_file(item.first,
+                   read_file(objects_dir + "/" + item.second));
+    save_index(head.files);
+
+    cout << "done." << endl;
+    return true;
+}
+
 bool MyGit::add(const string &filename)
 {
     if (!repo_exists())
