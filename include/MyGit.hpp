@@ -73,6 +73,7 @@ private:
     const std::string merge_head_file = ".mygit/MERGE_HEAD";
     const std::string conflicts_file = ".mygit/conflicts";
     const std::string stash_file = ".mygit/stash";
+    const std::string hooks_dir = ".mygit/hooks";
 
     bool directory_exists(const std::string &path);
     bool file_exists(const std::string &path);
@@ -94,7 +95,14 @@ private:
     bool merge_in_progress();
     std::vector<std::pair<std::string, std::string>> load_conflicts();
     void resolve_conflict(const std::string &path);
-    bool commit_with_parents(const std::string &message, const std::string &second_parent);
+    // hooks: .mygit/hooks/pre-commit may veto a commit by exiting nonzero,
+    // post-commit runs after a successful one (its exit code is ignored).
+    // Hooks fire for 'mygit commit' only - the automatic commit a clean
+    // merge creates is hook-free, matching git's behavior for 'git merge'
+    bool commit_with_parents(const std::string &message,
+                             const std::string &second_parent,
+                             bool run_hooks = true);
+    bool run_hook(const std::string &name);
 
     // refs and tags (implemented in src/Refs.cpp)
     std::string current_branch();

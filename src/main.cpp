@@ -30,7 +30,8 @@ void print_help()
     cout << "  stash                 park tracked changes; pop|apply|list|drop them\n";
     cout << "  help                  show this message\n";
     cout << "  version               print the version\n\n";
-    cout << "Respects .mygitignore; colors only when stdout is a terminal.\n";
+    cout << "Respects .mygitignore; runs .mygit/hooks/pre-commit and\n";
+    cout << "post-commit around 'mygit commit'; colors only when stdout is a terminal.\n";
 }
 
 int main(int argc, char *argv[])
