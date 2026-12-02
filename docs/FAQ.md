@@ -9,9 +9,11 @@ material: [ARCHITECTURE.md](ARCHITECTURE.md) for the code,
 ## Is MyGit a git replacement?
 
 No, and it is not trying to be. It implements the daily core loop —
-init/add/commit/log/diff/status, branches, three-way merges with conflict
-markers, tags, checkout — from scratch, in about 2,400 lines of
-dependency-free C++17. No remotes, no clone, no packfiles, no zlib. The
+init (or a local clone of an existing repository)/add/commit/log/diff/status,
+branches, three-way merges with conflict
+markers, tags, checkout — from scratch, in about 3,200 lines of
+dependency-free C++17. No network remotes, no packfiles, no zlib (clone
+works across local paths only). The
 goal is understanding how a VCS works, which means owning every layer:
 the SHA-256 implementation, the content-addressed store, the diff and
 merge algorithms.

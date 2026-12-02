@@ -4,6 +4,33 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.8.0] - 2026-12-02
+
+### Added
+
+- **`clone <src> [dst]`** (issue #8): copy an existing repository across
+  local paths — the other half of the daily loop next to `init`. The
+  store travels verbatim (objects, commits, branches, tags, HEAD), so
+  history and commit ids survive byte for byte, including objects no ref
+  points at; the working tree of the source's HEAD is materialized, so
+  the clone is immediately usable: `status` clean, `log` intact,
+  branches and tags listed, new commits land normally.
+- **Runtime state stays behind**, like git: a mid-merge source stays
+  mid-merge there — the clone starts with no `MERGE_HEAD`, no conflicts
+  file, no stash stack, an empty hooks dir and a fresh index regenerated
+  from HEAD's tree.
+- **git's destination rules**: `dst` defaults to the source's basename
+  and refuses when it already exists non-empty; an existing *empty*
+  directory is a legal destination. Detached HEADs travel as-is.
+- Errors explain themselves and exit nonzero: missing source
+  (`does not exist (no .mygit/ inside)`), occupied destination, and a
+  name collision when no `dst` is given.
+- The test suite grows from 239 to 266 checks: store/ref/tag identity
+  across a clone (branch tips compared byte for byte), merge commits in
+  history, tree materialization, committing inside the clone, the three
+  error paths, the basename default, and the mid-merge source cloning
+  clean while the source keeps its state.
+
 ## [1.7.0] - 2026-12-02
 
 ### Added
