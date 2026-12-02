@@ -6,12 +6,13 @@ MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init`, `add`, `commit`, `log`, `diff`, `status`, `branch`, `merge`, `tag`,
-`checkout`, `show`, `restore`, `rm`.
+`checkout`, `show`, `restore`, `rm` — including three-way merges with
+git-style conflict markers when branches diverge.
 
 It is not a git replacement and it is not trying to be one — no remotes, no
 clone, no packfiles. It is a from-scratch implementation of the core ideas in
-about 2,000 lines of C++17 with no external libraries, down to the SHA-256
-implementation and the diff algorithm.
+about 2,400 lines of C++17 with no external libraries, down to the SHA-256
+implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
 
@@ -40,7 +41,6 @@ binaries for all four land on every release page.
 ## Usage
 
 ```bash
-
 $ mygit init
 Initialized empty MyGit repository in .mygit/
 
@@ -48,38 +48,50 @@ $ mygit add README.md app.cpp          # one or more files
 Staged file: README.md
 Staged file: app.cpp
 $ mygit commit -m "first snapshot"
-[master 45e8098] first snapshot - 2 files, 25 bytes
+[master d138489] first snapshot - 2 files, 81 bytes
 
 # edit app.cpp, then look at what changed before staging it
 $ mygit diff
 diff -- app.cpp
-@@ -1 +1 @@
--void run() {}
-+void run() { return 0; }
+@@ -1,3 +1,3 @@
+-void run() { return 0; }
++void run() { return logit(), 0; }
+ void logit() {}
+ int main() { return run(); }
 
 $ mygit add app.cpp
 Staged file: app.cpp
 $ mygit commit -m "handle empty args"
-[master 0e9eaeb] handle empty args - 2 files, 36 bytes
+[master 410a9e5] handle empty args - 2 files, 90 bytes
 
 $ mygit log --oneline
-* 0e9eaeb handle empty args
-* 45e8098 first snapshot
+* 410a9e5 handle empty args
+* d138489 first snapshot
 
-# branch off, experiment, come back
-$ mygit branch json-support
-Created branch 'json-support'
-$ mygit checkout json-support
-Switched to branch 'json-support'
-...work, commit, work, commit...
+# branch off and work on the branch
+$ mygit checkout -b json-support
+Switched to a new branch 'json-support'
+$ mygit add app.cpp
+Staged file: app.cpp
+$ mygit commit -m "main takes argv"
+[json-support fa14606] main takes argv - 2 files, 111 bytes
+
+# meanwhile master moves on too - the histories diverge
 $ mygit checkout master
 Switched to branch 'master'
+$ mygit add app.cpp
+Staged file: app.cpp
+$ mygit commit -m "run calls logit"
+[master d622f26] run calls logit - 2 files, 90 bytes
+
+# diverged edits in separated regions resolve automatically
 $ mygit merge json-support
-Fast-forward
-  0e9eaeb -> 9045897 (json-support)
+Auto-merging app.cpp
+Merge made by the three-way merge.
+[master 0ae6b09] Merge branch 'json-support' - 2 files, 111 bytes
 
 $ mygit tag v0.1
-Created tag 'v0.1' at 9045897
+Created tag 'v0.1' at 0ae6b09
 $ mygit status
 On branch master
 nothing to commit, working tree clean
@@ -100,7 +112,8 @@ nothing to commit, working tree clean
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
 | `checkout <name>` | switch to a branch or tag, or detach at a commit |
 | `checkout -b <name>` | create a branch at HEAD and switch to it in one step |
-| `merge <branch>` | fast-forward the current branch (diverged histories are refused) |
+| `merge <branch>` | three-way merge when histories diverge, fast-forward otherwise; clean results auto-commit with two parents |
+| `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
@@ -109,10 +122,15 @@ nothing to commit, working tree clean
 | `version` | print the version |
 
 Checkout refuses to run over unstaged changes, `rm` refuses when the file
-differs from the index, and `merge` only moves a branch forward — the tool
+differs from the index, merges refuse over a dirty tree, and diverged
+histories with no common ancestor are refused as unrelated — the tool
 would rather stop than quietly destroy work. Diffs render git-style: cyan
-`@@` hunk headers, red removals, green additions. Colors appear when stdout
-is a terminal and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
+`@@` hunk headers, red removals, green additions. Merging diverged branches
+leaves `<<<<<<< HEAD ... ======= ... >>>>>>> branch` markers around each
+conflicting cluster, an `Unmerged paths:` section in `status`, and a
+nonzero exit until every path is staged with `add` (or removed with `rm`);
+`merge --abort` backs out cleanly. Colors appear when stdout is a terminal
+and stay off in pipes; `MYGIT_COLOR=always|never` overrides.
 
 ## How it works
 
@@ -141,10 +159,15 @@ Everything lives inside `.mygit/`, all of it plain text:
   contains `ref: refs/heads/master`; checking out a hash or a tag writes the
   id straight into HEAD instead (detached), which is what the branch
   protections hinge on: commits land on the ref, detaches don't move it.
-- **Merge.** Fast-forward only: if the current branch is an ancestor of the
-  target, its ref simply slides up to the target tip after the tree is
-  rewritten. When the histories diverged, there is no merge commit to
-  invent, so the command stops and says so.
+- **Merge.** Fast-forward when one side is an ancestor of the other; a
+  real three-way merge when histories diverged. The merge base — the
+  closest commit reachable from both tips — is found by walking every
+  parent edge, so it works through earlier merge commits. Per file:
+  one-sided edits and deletions apply, separated edits combine through a
+  line-level three-way merge built on the same LCS engine as `diff`, and
+  touching edits leave git-style conflict markers until you resolve them
+  (`add`) or back out (`merge --abort`). A clean merge commits itself as
+  `Merge branch '<name>'` with two parents.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
   tree stays faithful to what was actually committed. Repositories created
@@ -171,11 +194,13 @@ file. Methodology, full tables and honest interpretation live in
 
 Saying this up front, since it is a learning project:
 
-- Merge is fast-forward only. Diverged branches refuse to merge rather than
-  fake a three-way merge the object model can't represent yet.
+- Merge resolves one base and one replacement per region: no rename
+  detection, no octopus merges, and edits with no unchanged line between
+  them conflict even when they would not overlap. Add/add over an empty
+  base always conflicts.
 - No remotes: no clone, push, pull. Everything is a single local repository.
 - Commit ids fold in a microsecond timestamp: two commits that share
-  parent, message and tree inside the same microsecond would collapse into
+  parents, message and tree inside the same microsecond would collapse into
   one id — unreachable in practice, but the model allows it.
 - There is no stash. `checkout` protects unstaged changes by refusing, but
   a stash command would be friendlier.
@@ -183,8 +208,8 @@ Saying this up front, since it is a learning project:
 - The diff and index tables are in-memory; huge files will hurt.
 
 Things I'd like to get to eventually live in the
-[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — a real
-three-way merge being the big one.
+[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the next
+candidates are rename-aware merges and a stash command.
 
 ## Documentation
 
@@ -209,13 +234,15 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 123 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 182 end-to-end checks in a throwaway directory — the
 happy path (init, add, commit, diff, show, log, branch, merge, tag,
 restore, checkout, cat-file) plus the error paths (double init, missing
-files, unknown hashes, dirty checkouts, diverged merges, forced deletions),
+files, unknown hashes, dirty checkouts, conflicted merges, forced deletions),
 exit-code assertions, so refusals are visible to scripts, not just
 printed, and pinning tests for the diff hunk grouping, the real SGR color
-codes, the ISO commit dates and the same-second commit collision. One
+codes, the ISO commit dates, the same-second commit collision, and the
+three-way merge: auto-resolved edits, conflict markers, resolution and
+abort semantics, two-parent history and the dirty-tree guard. One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:

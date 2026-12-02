@@ -36,9 +36,9 @@ forward slashes.
 ## Project layout
 
 ```
-include/         MyGit.hpp, SHA256.hpp, Diff.hpp, Term.hpp, version.hpp
+include/         MyGit.hpp, Merge.hpp, SHA256.hpp, Diff.hpp, Term.hpp, version.hpp
 src/             main.cpp (dispatch), MyGit.cpp (core), Refs.cpp (refs),
-                 SHA256.cpp, Diff.cpp
+                 Merge.cpp (three-way merge), SHA256.cpp, Diff.cpp
 scripts/test.sh  the end-to-end suite — the merge gate
 scripts/benchmark.py  reproducible benchmark harness (docs/BENCHMARKS.md)
 completion/mygit.bash  bash completion
@@ -70,7 +70,12 @@ Conventions the suite uses (keep them in new tests):
   `shasum`/`openssl`), never trusted from the binary under test.
 
 The suite is plain bash on purpose: no framework, no runner, portable
-enough to run unchanged under MinGW's git-bash.
+enough to run unchanged under MinGW's git-bash. Merge behavior has its
+own battery: clean auto-resolves, conflict markers, resolution via `add`
+and `rm`, `--abort`, modify/delete and add/add conflicts, unrelated
+histories (against a hand-built second root), and merge-base lookups
+through earlier merge commits. A pure C++ text merge means most merge
+rules are pinned without a repository in sight.
 
 ## Adding a command: the full walkthrough
 

@@ -8,16 +8,17 @@ through it. The companion documents cover the other halves of the story:
 ## The shape of the program
 
 MyGit is deliberately a *library-less* C++17 program: no libgit2, no zlib,
-no bundled dependency — the SHA-256 implementation and the diff algorithm
-are part of the tree. Everything lives in seven files:
+no bundled dependency — the SHA-256 implementation, the diff algorithm and
+the three-way merge are part of the tree. Everything lives in eight files:
 
 | File | Responsibility | ~LOC |
 | --- | --- | --- |
 | `src/main.cpp` | argv dispatch, exit codes, help text | ~160 |
-| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~90 |
-| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~920 |
-| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~400 |
-| `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff` | ~240 |
+| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~110 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1090 |
+| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~630 |
+| `src/Merge.cpp` | line-level three-way merge with conflict markers | ~230 |
+| `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff` and merge | ~240 |
 | `src/SHA256.cpp` | FIPS 180-4 hash, hand-rolled | ~100 |
 | `include/Term.hpp` | ANSI colors, TTY detection, `MYGIT_COLOR` override | ~50 |
 
@@ -31,13 +32,15 @@ flowchart TD
     G --> R["refs, tags, merge<br/>(Refs.cpp)"]
     O --> H["hashing::sha256_hex<br/>(SHA256.cpp)"]
     O --> D["diffing::hunks<br/>(Diff.cpp)"]
+    R --> MG["merging::three_way<br/>(Merge.cpp)"]
+    MG --> D
     O --> T
     R --> T
 
     classDef cli fill:#1a1b26,color:#e8e8e8,stroke:#555
     classDef core fill:#e8e8e8,color:#1a1b26,stroke:#999
     class M cli
-    class G,O,R core
+    class G,O,R,MG core
 ```
 
 `main.cpp` is the only file that knows about `argc`/`argv`; the `MyGit`
@@ -61,9 +64,10 @@ a small combination of them:
 2. **The index** — one `path hash` map in memory, loaded from
    `.mygit/index` on demand. It is the staging area; a commit is
    literally "persist this map as a commit object".
-3. **The ref graph** — commits form a parent chain; branches and tags are
-   flat files pointing at commit ids, and `HEAD` is either symbolic
-   (`ref: refs/heads/master`) or detached (a raw id).
+3. **The ref graph** — commits form a parent graph (merge commits point
+   at two parents); branches and tags are flat files pointing at commit
+   ids, and `HEAD` is either symbolic (`ref: refs/heads/master`) or
+   detached (a raw id).
 
 ```mermaid
 flowchart LR
@@ -106,24 +110,50 @@ flowchart LR
   target snapshot (so switching away from a branch hides its files), and
   writes every target file from the object store.
 
+`merge` reuses the same safety rails and adds its own: every merge —
+fast-forward included — refuses over a dirty tree, `checkout` refuses
+while a merge is in progress, and `merge --abort` refuses to discard
+changes unrelated to the merge. The merge itself has three stages, each
+with its own seam:
+
+1. **Base finding** (`merge_base()`): collect everything reachable from
+   one tip, walk from the other; the first common commit is the base.
+   Unrelated histories (empty base) are refused, not guessed.
+2. **Per-path resolution** (`merge()` in `Refs.cpp`): hash equality
+   answers most paths; survivors feed the index directly.
+3. **The textual merge** (`merging::three_way()` in `Merge.cpp`): each
+   side's diff is cut into edit regions, separated regions apply cleanly,
+   touching regions become conflict clusters with git-style markers.
+   This layer is pure — it takes three texts and returns one, which is
+   what makes it testable without a repository.
+
+```mermaid
+flowchart TD
+    A["merge branch"] --> B{"target reachable<br/>from HEAD?"}
+    B --"yes"--> NOP["Already up to date"]
+    B --"HEAD reachable"--> FF["fast-forward:<br/>restore_tree + move ref"]
+    B --"diverged"--> BASE["merge_base over<br/>the parent graph"]
+    BASE --"empty"--> UNREL["refuse: unrelated histories"]
+    BASE --"found"--> PERPATH["per path: base vs ours vs theirs"]
+    PERPATH --"hash resolvable"--> STAGE["stage result"]
+    PERPATH --"both edited"--> TW["merging::three_way"]
+    TW --"clean"--> STAGE
+    TW --"touching edits"--> MARK["markers + MERGE_HEAD +<br/>conflicts list, exit 1"]
+    STAGE --> COMMIT["merge commit:<br/>two parents"]
+```
+
 `checkout -b` skips the dirty-tree guard on purpose: it never touches a
 file, it only creates a ref at HEAD and re-points the symbolic HEAD, so
 unstaged edits ride along — the same trade git makes.
-
-`merge` is fast-forward only, by design (see [FAQ](FAQ.md)). It walks the
-parent chain with `is_ancestor()` in both directions: already-contained
-targets are a no-op, diverged histories are refused loudly, and a genuine
-fast-forward reuses the exact checkout code path (`restore_tree` +
-`update_head`) so both commands stay consistent.
 
 ## Conventions worth keeping
 
 - **Errors go to `stderr`, progress goes to `stdout`.** Tests grep both
   via `2>&1`, but scripts that pipe output get clean streams.
-- **Refusals beat recoveries.** Where git offers a stash or a three-way
-  merge, MyGit refuses and says what to do next
-  (`commit or 'mygit restore' them first`). For a learning tool, the
-  refusal is the lesson.
+- **Refusals beat recoveries.** Where git offers a stash, MyGit refuses
+  and says what to do next (`commit or 'mygit restore' them first`), and
+  `merge --abort` refuses to discard changes unrelated to the merge.
+  For a learning tool, the refusal is the lesson.
 - **Every new command needs a failing-path exit code.** The `bool` return
   is not ceremonial; `scripts/test.sh` asserts nonzero exits for each
   rejection, so a silent `return true` on an error path fails CI.

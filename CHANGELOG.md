@@ -4,6 +4,59 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.5.0] - 2026-12-02
+
+### Added
+
+- **Three-way merge** (issue #7): diverged branches now merge instead of
+  being refused. The merge base is the closest common ancestor of the two
+  tips, found by walking every parent edge — including both parents of
+  earlier merge commits. Each path is resolved against base/ours/theirs:
+  identical content stays, one-sided edits and deletions apply, and both
+  sides edited differently go through a line-level three-way merge built
+  on the existing LCS engine. A clean merge stages the result and commits
+  it automatically as `Merge branch '<name>'` with two parents.
+- **Conflict handling** like git's: touching edits leave
+  `<<<<<<< HEAD ... ======= ... >>>>>>> <branch>` markers around each
+  conflicting cluster while the rest of the file stays merged, the merge
+  exits nonzero, and `status` gains an **Unmerged paths:** section with
+  per-side labels (`both modified:`, `deleted by us:`, `deleted by them:`).
+  A conflicted merge writes `.mygit/MERGE_HEAD` and `.mygit/conflicts`;
+  `mygit add` (or `mygit rm`) marks a path resolved, and `mygit commit`
+  records the two-parent merge commit once every path is resolved.
+- **`merge --abort`**: restores the pre-merge tree and clears the state.
+  It refuses when the tree carries changes unrelated to the merge, rather
+  than quietly discarding them.
+- `merge --abort` and branch names complete in bash; the help text
+  documents both merge forms.
+- Guards: `checkout` refuses while a merge is in progress, a second
+  `merge` is refused until the first concludes or aborts, and — fixing a
+  v1.3 gap — **every** merge (fast-forward included) now refuses over a
+  dirty working tree instead of overwriting unstaged work.
+- The test suite grows from 123 to 182 checks: auto-merge of separated
+  edits, conflict markers and exit codes, resolution via `add` and `rm`,
+  `--abort` semantics, modify/delete and add/add conflicts, identical
+  edits collapsing, unrelated-histories refusal (against a hand-built
+  second root), the dirty-tree guard, and merge-base lookups that walk
+  through earlier merge commits.
+
+### Changed
+
+- **Commit records may carry a second parent line** (merge commits only),
+  written right after the first parent. Loaders tell parent lines from
+  the timestamp by shape (64 hex chars; the ISO date always contains
+  `-`), so v1.4 records read unchanged. The commit id input becomes
+  `parent + second_parent + message + timestamp + files` — with an empty
+  second parent that is byte-identical to the v1.4 input, so existing
+  histories keep their ids.
+- `log` walks **both** parents of every merge commit, reports each commit
+  once, and orders by date (ISO timestamps sort as strings; ids break
+  ties). Non-oneline `log` prints a `Merge:   <id> <id>` line for merge
+  commits, and `show` prints the second parent like git's `parent` line.
+- History is a graph now, not a walk: `is_ancestor()` and the new
+  `merge_base()` traverse every parent edge, so `branch -d` stays safe
+  on branches merged through a merge commit.
+
 ## [1.4.0] - 2026-12-02
 
 ### Added
