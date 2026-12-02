@@ -13,6 +13,9 @@
 #include <chrono>
 #include <set>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/wait.h> // WIFEXITED / WEXITSTATUS for hook exit codes
+#endif
 #include <filesystem>
 #include <algorithm>
 
@@ -74,6 +77,8 @@ bool MyGit::init()
     create_dir(commits_dir);
     create_dir(refs_dir);
     create_dir(tags_dir);
+    // hooks are empty until the user drops executable scripts in here
+    create_dir(hooks_dir);
     // HEAD points at a branch name, not a commit id, so commits land on
     // refs/heads/<branch> and switching branches never rewrites history
     write_file(head_file, "ref: refs/heads/master");
@@ -119,7 +124,37 @@ bool MyGit::commit(const string &message)
     return commit_with_parents(message, "");
 }
 
-bool MyGit::commit_with_parents(const string &message, const string &explicit_second)
+// run a hook from .mygit/hooks. Missing hook: nothing to do. pre-commit
+// exits nonzero -> the commit is refused (its own output is what the user
+// sees, exactly like git). On POSIX an existing but non-executable hook
+// also refuses the commit, matching git's "cannot run" error. Windows
+// hooks run through cmd.exe, so .bat/.cmd/.exe work and there is no exec
+// bit to check.
+bool MyGit::run_hook(const string &name)
+{
+    const string path = hooks_dir + "/" + name;
+    if (!file_exists(path))
+        return true;
+
+#ifdef _WIN32
+    int rc = system(("\"" + path + "\"").c_str());
+    return rc == 0;
+#else
+    struct stat info;
+    if (stat(path.c_str(), &info) != 0 || !(info.st_mode & S_IXUSR))
+    {
+        cerr << "error: cannot run " << path
+             << " (not executable); 'chmod +x' it or remove it." << endl;
+        return false;
+    }
+
+    int rc = system(path.c_str());
+    return WIFEXITED(rc) && WEXITSTATUS(rc) == 0;
+#endif
+}
+
+bool MyGit::commit_with_parents(const string &message, const string &explicit_second,
+                                bool run_hooks)
 {
     if (!repo_exists())
     {
@@ -158,6 +193,11 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
              << "resolve each file, 'mygit add' it, then commit." << endl;
         return false;
     }
+
+    // last gate before the snapshot lands: a nonzero pre-commit veto
+    // stops the commit without any state having been written
+    if (run_hooks && !run_hook("pre-commit"))
+        return false;
 
     Commit c;
     c.parent_id = head.id;
@@ -199,6 +239,10 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
          << c.message << " - " << c.files.size() << " file"
          << (c.files.size() == 1 ? "" : "s")
          << ", " << total_bytes << " bytes" << endl;
+
+    // fire-and-forget: a failing post-commit must not fail the commit
+    if (run_hooks)
+        run_hook("post-commit");
     return true;
 }
 

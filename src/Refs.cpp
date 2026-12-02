@@ -473,7 +473,9 @@ bool MyGit::merge(const string &name)
     }
 
     cout << "Merge made by the three-way merge." << endl;
-    return commit_with_parents("Merge branch '" + name + "'", target);
+    // hook-free, like git: 'git merge' auto-commits without running
+    // pre-commit; only an explicit 'mygit commit' passes through the gate
+    return commit_with_parents("Merge branch '" + name + "'", target, false);
 }
 
 // back out of a conflicted merge: restore the pre-merge tree, clear the
