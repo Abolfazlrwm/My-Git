@@ -1,7 +1,7 @@
 # Configuration
 
-MyGit is deliberately small to configure: two things at runtime, no
-config file. This page is the complete list.
+MyGit is deliberately small to configure: two runtime settings, no config
+file, plus git-style executable hooks. This page is the complete list.
 
 ## `MYGIT_COLOR` — terminal colors
 
@@ -58,6 +58,44 @@ build/
 /todo.md
 ```
 
+## Hooks — scripts around a commit
+
+`mygit init` creates `.mygit/hooks/`. Drop an executable script in there
+and every explicit commit passes through it; there is no config to flip.
+
+| Hook | When it runs | Exit code meaning |
+| --- | --- | --- |
+| `pre-commit` | after the staging checks, before the commit is written | nonzero vetoes the commit |
+| `post-commit` | after a successful commit | ignored — the commit is already done |
+
+The rules, matching git's behavior:
+
+- a missing hook changes nothing; hooks are opt-in
+- the hook runs in the repository root, and its stdout/stderr reach the
+  terminal as-is — a vetoing pre-commit prints its own complaint
+- on POSIX the hook must be executable (`chmod +x`); an existing but
+  non-executable `pre-commit` refuses the commit with
+  `error: cannot run ...`, exactly like git
+- on Windows hooks run through `cmd.exe`, so `.bat`, `.cmd` and `.exe`
+  hooks work
+- only explicit commits pass the gate: the auto-commit a clean
+  `mygit merge` creates runs no hooks (git does the same), and stash
+  entries are not commits through the gate either
+- a vetoed commit writes nothing — no commit object, no HEAD move — and
+  a veto during a merge-concluding commit leaves the merge in progress,
+  so fixing the hook and re-running `mygit commit` concludes it
+
+A lint gate in four lines:
+
+```sh
+#!/bin/sh
+# .mygit/hooks/pre-commit — block commits while TODO markers remain
+if grep -rn 'TODO' . --exclude-dir=.mygit 2>/dev/null | head -1 | grep -q .; then
+  echo "pre-commit: TODO markers found; clean them first" >&2
+  exit 1
+fi
+```
+
 ## Shell completion
 
 `completion/mygit.bash` adds tab completion for commands, flags, and
@@ -88,7 +126,8 @@ checksum-named objects), so any inconsistency fails immediately.
 ## What is deliberately *not* configurable
 
 No user.name/user.email: commit records carry no author identity (see
-[INTERNALS.md](INTERNALS.md) for the record format). No editor hooks, no
-aliases, no per-repository settings file — every addition here is
+[INTERNALS.md](INTERNALS.md) for the record format). No editor
+integration (mygit never launches an editor), no aliases, no
+per-repository settings file — every addition here is
 scrutinized against the project's size budget. If you miss something,
 an issue explaining the use case is the right channel.

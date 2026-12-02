@@ -75,12 +75,16 @@ own battery: clean auto-resolves, conflict markers, resolution via `add`
 and `rm`, `--abort`, modify/delete and add/add conflicts, unrelated
 histories (against a hand-built second root), and merge-base lookups
 through earlier merge commits. A pure C++ text merge means most merge
-rules are pinned without a repository in sight.
+rules are pinned without a repository in sight. Hooks have one too:
+veto, pass-through, output visibility, the non-executable refusal,
+post-commit fire-and-forget, the merge auto-commit staying hook-free,
+and a veto during a merge-concluding commit leaving the merge state
+intact for a retry.
 
 ### Sanitizers
 
 CI has a job that rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer
-and runs the full suite again — the same 182 checks, watching for memory
+and runs the full suite again — the same 239 checks, watching for memory
 errors and UB instead of output strings. To reproduce it locally:
 
 ```bash

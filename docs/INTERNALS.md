@@ -17,7 +17,8 @@ all of the code first.
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
 ├── conflicts    # unmerged paths of a merge in progress: "<kind> <path>" per line
-└── stash        # parked working trees: one stash-commit id per line, newest first
+├── stash        # parked working trees: one stash-commit id per line, newest first
+└── hooks/       # user scripts: pre-commit gates a commit, post-commit observes it
 ```
 
 ## Objects
@@ -216,6 +217,20 @@ context, and hunks merge when their context would touch. Files whose
 line counts multiply past the table budget get a notice instead of a
 stall. Colors (red removals, green additions, cyan headers) appear only
 when stdout is a terminal.
+
+## Hooks
+
+`init` creates an empty `hooks/` directory. When `.mygit/hooks/pre-commit`
+exists, `mygit commit` runs it after the staging checks and before any
+state is written: exit 0 lets the commit through, anything else refuses
+it (the hook's own output is all the user sees, like git). On POSIX the
+file must carry the executable bit — an existing but non-executable
+pre-commit refuses the commit with git's `cannot run` wording; on
+Windows the hook runs through `cmd.exe` and no bit is checked.
+`post-commit` fires after a successful commit and its exit code is
+ignored. Hooks run for explicit commits only: the auto-commit a clean
+merge creates bypasses them (as `git merge` does), and stash entries are
+written straight to the object store without passing the gate.
 
 ## History of the hash
 
