@@ -783,6 +783,115 @@ expect_ok "retry commits once the hook is gone" "$rc"
 out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent"); check "merge conclusion has two parents" "2" "$out"
 rm -f .mygit/hooks/pre-commit .mygit/hooks/post-commit
 
+# ---- clone ----------------------------------------------------------------
+# a local copy of an existing repository: the store travels verbatim, the
+# working tree of HEAD is materialized, runtime state stays behind
+
+# source with branches, a tag and a merge commit in its history
+printf 'clone base\n' > cb.txt
+"$MYGIT" add cb.txt >/dev/null
+"$MYGIT" commit -m "clone base" >/dev/null
+"$MYGIT" checkout -b clone-feat >/dev/null
+echo "feat file" > cf.txt
+"$MYGIT" add cf.txt >/dev/null
+"$MYGIT" commit -m "feat file" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo "master file" > mf.txt
+"$MYGIT" add mf.txt >/dev/null
+"$MYGIT" commit -m "master file" >/dev/null
+"$MYGIT" merge clone-feat >/dev/null
+"$MYGIT" tag clone-v1 >/dev/null
+src_master_tip=$(cat .mygit/refs/heads/master)
+src_feat_tip=$(cat .mygit/refs/heads/clone-feat)
+
+# relative paths everywhere: an MSYS-style absolute path would not reach
+# the native windows binary, and the suite stays portable this way
+out=$("$MYGIT" clone . cloned 2>&1); rc=$?
+expect_ok "clone succeeds" "$rc"
+check "clone announces itself" "Cloning into 'cloned'" "$out"
+check "clone finishes" "done." "$out"
+
+cd "$WORK/cloned"
+out=$("$MYGIT" status 2>&1)
+check "clone status is clean" "nothing to commit, working tree clean" "$out"
+out=$("$MYGIT" log --oneline 2>&1)
+check "clone has the base commit" "clone base" "$out"
+check "clone has the merge commit" "Merge branch 'clone-feat'" "$out"
+out=$(cat .mygit/refs/heads/master); check "master tip identical" "$src_master_tip" "$out"
+out=$(cat .mygit/refs/heads/clone-feat); check "feature tip identical" "$src_feat_tip" "$out"
+out=$("$MYGIT" tag 2>&1); check "tag carried across" "clone-v1" "$out"
+out=$(cat cb.txt); check "base file materialized" "clone base" "$out"
+check_file "branch file materialized" "cf.txt"
+check_file "master file materialized" "mf.txt"
+check_missing "hooks do not travel" ".mygit/hooks/pre-commit"
+out=$("$MYGIT" stash list 2>&1 | grep -c "stash@{"); check "clone stash stack empty" "0" "$out"
+
+# the clone is immediately usable for new work
+echo "post-clone edit" >> cb.txt
+"$MYGIT" add cb.txt >/dev/null
+out=$("$MYGIT" commit -m "work in the clone" 2>&1)
+check "committing inside the clone works" "work in the clone" "$out"
+cd "$WORK"
+
+# errors: missing source, occupied destination, name collision
+out=$("$MYGIT" clone nowhere dst-x 2>&1); rc=$?
+expect_fail "clone of a missing source fails" "$rc"
+check "missing source explains itself" "does not exist" "$out"
+out=$("$MYGIT" clone cloned cloned 2>&1); rc=$?
+expect_fail "clone into a non-empty destination fails" "$rc"
+check "occupied destination explains itself" "not an empty directory" "$out"
+
+# an existing empty directory is a legal destination
+mkdir empty-dst
+out=$("$MYGIT" clone cloned empty-dst 2>&1); rc=$?
+expect_ok "clone into an empty existing dir succeeds" "$rc"
+check_file "empty-dir clone has the tree" "empty-dst/cb.txt"
+
+# default destination is the source's basename: the source lives one level
+# down so the inferred name is fresh here (cloning 'cloned' itself would
+# collide, like git refuses when 'cloned/' already exists)
+rm -rf nested default-src
+mkdir -p nested/default-src
+(
+    cd nested/default-src || exit 1
+    "$MYGIT" init >/dev/null
+    echo "default" > d.txt
+    "$MYGIT" add d.txt >/dev/null
+    "$MYGIT" commit -m "d" >/dev/null
+)
+out=$("$MYGIT" clone nested/default-src 2>&1)
+check "default dst is the basename" "Cloning into 'default-src'" "$out"
+check_file "default clone materialized" "default-src/d.txt"
+
+# runtime state stays behind: a mid-merge source clones clean
+cd "$WORK/cloned"
+printf 'conflict base\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "both base" >/dev/null
+"$MYGIT" checkout -b clone-side >/dev/null
+printf 'side line\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "side edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'master line\n' > both.txt
+"$MYGIT" add both.txt >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+echo "parked edit" >> cf.txt
+"$MYGIT" stash >/dev/null # parked BEFORE the merge: mid-merge stashing refuses
+"$MYGIT" merge clone-side >/dev/null 2>&1
+"$MYGIT" clone ../cloned ../midmerge-clone >/dev/null
+cd "$WORK/midmerge-clone"
+out=$("$MYGIT" status 2>&1)
+check "mid-merge clone starts clean" "nothing to commit, working tree clean" "$out"
+check_missing "merge state does not travel" ".mygit/MERGE_HEAD"
+check_missing "stash does not travel" ".mygit/stash"
+cd "$WORK/cloned"
+"$MYGIT" merge --abort >/dev/null 2>&1
+"$MYGIT" stash pop >/dev/null 2>&1
+"$MYGIT" restore cf.txt >/dev/null 2>&1
+out=$("$MYGIT" status 2>&1); check "source back to normal after the experiment" "nothing to commit, working tree clean" "$out"
+cd "$WORK"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
