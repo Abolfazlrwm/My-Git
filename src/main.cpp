@@ -16,6 +16,7 @@ void print_help()
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
     cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
+    cout << "  blame <file> [rev]    who last touched each line, with merge-aware attribution\n";
     cout << "  show <hash|tag>       inspect a single commit\n";
     cout << "  status                show staged, unstaged and untracked changes\n";
     cout << "  branch [name]         list branches, or create one\n";
@@ -89,6 +90,10 @@ int main(int argc, char *argv[])
     else if (cmd == "diff")
     {
         ok = git.diff(argc > 2 && string(argv[2]) == "--staged");
+    }
+    else if (cmd == "blame" && argc > 2)
+    {
+        ok = git.blame(argv[2], argc > 3 ? argv[3] : "");
     }
     else if (cmd == "show" && argc > 2)
     {

@@ -34,6 +34,9 @@ public:
     bool checkout(const std::string &target);
     bool status();
     bool diff(bool staged = false);
+    // per-line authorship of a file as committed (HEAD, or the optional
+    // branch/tag/commit argument); engine lives in src/Blame.cpp
+    bool blame(const std::string &filename, const std::string &at = "");
     bool show(const std::string &commit_hash);
     bool remove_staged(const std::string &filename);
     bool remove_file(const std::string &filename);
