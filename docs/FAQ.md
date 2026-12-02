@@ -68,6 +68,20 @@ between them conflict, add/add over an empty base always conflicts, and
 histories with no common ancestor are refused as unrelated. The exact
 algorithms are in [INTERNALS.md](INTERNALS.md#merge).
 
+## Who last touched each line? How does `blame` work across merges?
+
+`mygit blame <file>` prints every line of the committed file with the
+newest commit whose version contains it: `hash (date) n) line`. History is
+walked with merges understood: a line travels into whichever parent
+carries it, so edits made on a branch keep that branch's commits as their
+authors after the merge, untouched lines stay with their original authors,
+and only lines the merge itself introduced — conflict resolutions —
+credit the merge commit. An optional revision (`mygit blame file.txt
+v1.2.0`, a branch name, or a hash) blames history as it stood there.
+Blame reports committed content: if the file drifted on disk, a note on
+stderr says so and `diff` is the tool for it. The algorithm is in
+[INTERNALS.md](INTERNALS.md#blame).
+
 ## Why does `branch -d` refuse on some branches?
 
 `-d` only deletes work that is reachable from your current HEAD, so a
