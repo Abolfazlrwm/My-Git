@@ -9,11 +9,12 @@ material: [ARCHITECTURE.md](ARCHITECTURE.md) for the code,
 ## Is MyGit a git replacement?
 
 No, and it is not trying to be. It implements the daily core loop —
-init/add/commit/log/diff/status, branches, fast-forward merges, tags,
-checkout — from scratch, in about 2,000 lines of dependency-free C++17.
-No remotes, no clone, no packfiles, no zlib. The goal is understanding
-how a VCS works, which means owning every layer: the SHA-256
-implementation, the content-addressed store, the diff algorithm.
+init/add/commit/log/diff/status, branches, three-way merges with conflict
+markers, tags, checkout — from scratch, in about 2,400 lines of
+dependency-free C++17. No remotes, no clone, no packfiles, no zlib. The
+goal is understanding how a VCS works, which means owning every layer:
+the SHA-256 implementation, the content-addressed store, the diff and
+merge algorithms.
 
 ## Can real git read a MyGit repository?
 
@@ -47,16 +48,31 @@ the benchmark harness in `scripts/benchmark.py` exists exactly to notice
 that moment. Note the store is deduplicated regardless: identical content
 is written once, because the file name *is* the hash of the content.
 
-## Why is merge fast-forward only?
+## How does merging work when branches diverge?
 
-Because a merge commit needs a two-parent object model, and the current
-commit record has exactly one `parent_id` field. The honest options were
-to fake three-way merges with the existing model or to refuse loudly;
-refusing keeps the tool trustworthy. Diverged branches produce an error
-with exit code 1, never a surprise merge. If you hit this, the work is
-not lost: the branches are intact, and the fast-forward path is still
-available from the correct side. Real three-way merge is the largest
-open item on the roadmap.
+Like git, in three steps. First the merge base — the closest commit both
+branches descend from — is found by walking every parent edge. Second,
+every file is resolved against base/ours/theirs: an edit on one side only
+applies cleanly, a deletion on one side of an untouched file applies, and
+edits in separated regions of the same file combine automatically (the
+line-level merge reuses the diff's LCS engine). Third, edits that touch
+one another produce git-style conflict markers
+(`<<<<<<< HEAD ... ======= ... >>>>>>> branch`), a nonzero exit, and an
+`Unmerged paths:` section in `status`. You edit the file, `mygit add` it,
+and `mygit commit` records the two-parent merge commit — or
+`mygit merge --abort` puts the tree back the way it was. Known limits,
+stated up front: no rename detection, edits with no unchanged line
+between them conflict, add/add over an empty base always conflicts, and
+histories with no common ancestor are refused as unrelated. The exact
+algorithms are in [INTERNALS.md](INTERNALS.md#merge).
+
+## Why does `branch -d` refuse on some branches?
+
+`-d` only deletes work that is reachable from your current HEAD, so a
+mistake cannot throw away commits. A branch whose tip is not an ancestor
+of HEAD needs `-D`, which says you understand the commits become
+unreachable. Since 1.5, reachability walks both parents of every merge
+commit — a branch you merged in is deletable with plain `-d`.
 
 ## Why does `checkout` refuse when the tree is dirty, but `checkout -b` does not?
 
@@ -64,7 +80,10 @@ open item on the roadmap.
 error tells you what to do (`commit or 'mygit restore' them first`).
 `checkout -b` writes no files at all — it creates a ref at HEAD and
 re-points the symbolic HEAD — so there is nothing to lose, and unstaged
-edits ride along to the new branch, the same trade git makes.
+edits ride along to the new branch, the same trade git makes. The same
+philosophy extends to merges: any merge refuses over a dirty tree, and
+`checkout` refuses entirely while a merge is in progress, so the merge
+state can never dangle across branches.
 
 ## How do I use the Android build?
 

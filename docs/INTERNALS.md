@@ -14,7 +14,9 @@ all of the code first.
 ├── refs/heads/  # one file per branch, containing its tip commit id
 ├── tags/        # one file per tag, containing the tagged commit id
 ├── index        # staging area: path -> object hash, one entry per line
-└── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
+├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
+├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
+└── conflicts    # unmerged paths of a merge in progress: "<kind> <path>" per line
 ```
 
 ## Objects
@@ -74,13 +76,55 @@ rejected at creation.
 
 ## Merge
 
-`merge <branch>` is fast-forward only. The check is a parent-chain walk:
-if the current tip appears anywhere in the target's ancestry, the current
-branch simply moves to the target tip — same tree rewrite checkout does,
-then the ref moves. If the target is an ancestor of the current tip, the
-command reports "Already up to date". Anything else (both sides moved) is
-refused: the object model has no room for a merge commit with two parents
-yet, and inventing one silently would be worse than refusing.
+`merge <branch>` starts with reachability: if the target tip is reachable
+from HEAD the command reports "Already up to date"; if HEAD is reachable
+from the target, the branch fast-forwards — the same tree rewrite checkout
+does, then the ref moves. Every merge (fast-forward included) refuses when
+the working tree has unstaged changes; nothing gets overwritten quietly.
+
+Diverged histories take the three-way path:
+
+1. **Merge base.** The closest commit reachable from both tips, found by
+   walking every parent edge from one tip into a set and walking from the
+   other until the first hit. Histories with no common commit at all are
+   refused as unrelated — there is no honest merge base to invent.
+2. **Per-path resolution** over base/ours/theirs snapshots, comparing
+   object hashes first (equal hashes mean equal bytes):
+   - ours == theirs, or theirs == base, or ours == base → the surviving
+     side wins;
+   - a deletion of a path nobody edited applies; a deletion against an
+     edit is a conflict with the edited version left in the tree
+     (`deleted by us` / `deleted by them`);
+   - both sides edited differently → line-level three-way merge
+     (`src/Merge.cpp`), built on the same LCS engine as `diff`.
+3. **The textual merge.** Each side's diff is cut into edit regions
+   (hunk context stripped, runs of unchanged lines split regions apart).
+   Regions that do not touch apply cleanly — edits separated by at least
+   one unchanged base line never conflict. Touching regions become one
+   conflict cluster each, printed as git's markers:
+
+```
+<<<<<<< HEAD
+ours
+=======
+theirs
+>>>>>>> <branch>
+```
+
+Identical edits on both sides apply once, not twice. Add/add over an
+empty base has two insertions at the same point, so it always conflicts.
+Past the diff's cell budget the tool hands back a whole-file conflict
+rather than guessing.
+
+4. **Verdict.** A clean merge stages the result and commits it right
+   away as `Merge branch '<branch>'` with both parents. A conflicted
+   merge writes `MERGE_HEAD` (the target tip) and `conflicts` (one
+   `<kind> <path>` per line), leaves conflicted files with markers on
+   disk, and exits 1. `status` shows the unmerged paths; `add` or `rm`
+   marks a path resolved; when the list is empty, `commit` records the
+   two-parent merge commit and clears the state. `merge --abort` restores
+   the pre-merge tree instead — refusing first if the tree carries
+   changes unrelated to the merge, so nothing unrelated is discarded.
 
 ## Commits
 
@@ -88,22 +132,29 @@ A commit is a text file in `.mygit/commits/`, named by its id:
 
 ```
 <parent id, empty for the first commit>
+[<second parent id>]      (merge commits only, since 1.5)
 <ISO-8601 timestamp, microsecond precision>
 <message>
 --FILES--
 <path> <object hash>   (repeated per file)
 ```
 
-The commit id is `sha256(parent id + message + timestamp + every
-path/hash pair)`. Consequences worth knowing:
+The commit id is `sha256(parent + second parent + message + timestamp +
+every path/hash pair)`. The loader tells a parent line from the timestamp
+by shape — ids are 64 lowercase hex characters, the ISO date always
+carries `-` — so records written before 1.5 (one parent line) read
+unchanged, and with an empty second parent the id input is byte-identical
+to the old one, keeping old histories' ids stable. Consequences worth
+knowing:
 
 - committing the exact same snapshot twice collapses onto the same id
   instead of forking the history
 - ids include a microsecond timestamp, so a collision needs identical
-  parent, message and tree inside one microsecond — the window reported
+  parents, message and tree inside one microsecond — the window reported
   in issue #6 was a whole second wide and is now effectively closed
-- parents form a singly-linked chain, so history is a walk, not a graph;
-  a three-way merge would need a second parent field first
+- parents form a graph: every commit points at one parent, merge commits
+  point at two, and `log`, `is_ancestor()` and the merge-base finder all
+  walk every edge with a visited set so diamonds cannot loop or duplicate
 
 ## Checkout
 
@@ -155,6 +206,10 @@ when stdout is a terminal.
 
 ## Sharp edges
 
-- merge is fast-forward only; diverged branches stop with an error
+- merge finds one base and one replacement per region: no rename
+  detection, no octopus merges, and edits that touch (no unchanged base
+  line between them) conflict even when they would not overlap
+- add/add over an empty base always conflicts; there is no two-way
+  content merge for files with no common history
 - there is no author field; commits are anonymous
 - the whole index and diff tables live in memory during a command
