@@ -11,6 +11,7 @@ void print_help()
     cout << "Usage: mygit <command> [<args>]\n\n";
     cout << "Commands:\n";
     cout << "  init                  create an empty repository (.mygit/)\n";
+    cout << "  clone <src> [dst]     copy an existing MyGit repository locally\n";
     cout << "  add <file>...         stage one or more files\n";
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
@@ -57,6 +58,10 @@ int main(int argc, char *argv[])
     else if (cmd == "init")
     {
         ok = git.init();
+    }
+    else if (cmd == "clone" && argc > 2)
+    {
+        ok = git.clone_repo(argv[2], argc > 3 ? argv[3] : "");
     }
     else if (cmd == "add" && argc > 2)
     {

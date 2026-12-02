@@ -27,6 +27,7 @@ public:
 
     // every command reports success so main() can set a proper exit code
     bool init();
+    bool clone_repo(const std::string &src, const std::string &dst);
     bool add(const std::string &filename);
     bool commit(const std::string &message);
     bool log(bool oneline = false);
