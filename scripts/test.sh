@@ -735,6 +735,10 @@ fi
 # the merge auto-commit does not run hooks; explicit commits do
 printf '#!/bin/sh\necho fired >> firings\n' > .mygit/hooks/pre-commit
 chmod +x .mygit/hooks/pre-commit
+# own file, not an edit of hooked.txt: on Windows the exec-bit block above
+# is skipped, so the tree may already be clean here
+echo "pending content" > pending.txt
+"$MYGIT" add pending.txt >/dev/null
 "$MYGIT" commit -m "pending edit" >/dev/null
 check_file "explicit commits run the hook" "firings"
 "$MYGIT" checkout -b hooks-dev >/dev/null
