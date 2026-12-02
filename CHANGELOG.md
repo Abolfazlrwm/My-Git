@@ -4,6 +4,33 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.7.0] - 2026-12-02
+
+### Added
+
+- **Git-style hooks**: `mygit init` now creates
+  `.mygit/hooks/`, and every explicit commit passes through two optional
+  scripts. `pre-commit` runs after the staging checks and before any
+  state is written — exit 0 lets the commit through, anything else vetoes
+  it with the hook's own output as the only explanation, exactly like
+  git. `post-commit` fires after a success; its exit code is ignored.
+- **POSIX discipline**: an existing but non-executable `pre-commit`
+  refuses the commit with git's `error: cannot run ...` wording, so a
+  half-installed hook never silently passes. Windows hooks run through
+  `cmd.exe` (`.bat`/`.cmd`/`.exe` work; there is no exec bit to check).
+- **Faithful to git's hook scoping**: the auto-commit a clean
+  `mygit merge` creates runs no hooks, while the `mygit commit` that
+  concludes a conflicted merge does pass the gate. A vetoed commit
+  writes nothing — no commit object, no HEAD move — and a veto during a
+  merge-concluding commit leaves the merge in progress, so fixing the
+  hook and re-running `mygit commit` concludes it with both parents.
+- `help` now mentions the hooks, and docs gained a Hooks section
+  (docs/CONFIGURATION.md) with a four-line lint-gate example.
+- The test suite grows from 219 to 239 checks: veto, pass-through,
+  output visibility, the non-executable refusal, post-commit
+  fire-and-forget, the merge auto-commit staying hook-free, and the
+  merge-concluding veto leaving `.mygit/MERGE_HEAD` intact for a retry.
+
 ## [1.6.0] - 2026-12-02
 
 ### Added
