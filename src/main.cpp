@@ -20,7 +20,8 @@ void print_help()
     cout << "  branch [name]         list branches, or create one\n";
     cout << "  checkout <name|hash>  switch to a branch/tag, or detach at a commit\n";
     cout << "  checkout -b <name>    create a branch at HEAD and switch to it\n";
-    cout << "  merge <branch>        fast-forward the current branch to another\n";
+    cout << "  merge <branch>        merge another branch (three-way on divergence)\n";
+    cout << "  merge --abort         back out of a conflicted merge\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
     cout << "  tag -d <name>         delete a tag\n";
     cout << "  cat-file <hash>       dump a raw object or commit record\n";

@@ -6,11 +6,13 @@
 #include <map>
 
 // a commit is one snapshot: its id, parent chain, message, timestamp
-// and the exact file->object map it captured
+// and the exact file->object map it captured. A merge commit carries a
+// second parent; every other field matches the v1.0 format
 struct Commit
 {
     std::string id;
     std::string parent_id;
+    std::string second_parent_id; // empty except on merge commits
     std::string message;
     std::string timestamp;
     std::map<std::string, std::string> files;
@@ -40,6 +42,7 @@ public:
     bool list_branches();
     bool delete_branch(const std::string &name, bool force);
     bool merge(const std::string &name);
+    bool merge_abort();
 
     bool create_tag(const std::string &name, const std::string &hash);
     bool list_tags();
@@ -60,6 +63,8 @@ private:
     const std::string head_file = ".mygit/HEAD";
     const std::string index_file = ".mygit/index";
     const std::string ignore_file = ".mygitignore";
+    const std::string merge_head_file = ".mygit/MERGE_HEAD";
+    const std::string conflicts_file = ".mygit/conflicts";
 
     bool directory_exists(const std::string &path);
     bool file_exists(const std::string &path);
@@ -77,6 +82,12 @@ private:
     void update_head(const std::string &commit_hash);
     std::string resolve_commit(const std::string &prefix);
 
+    // merge state: the pending second parent and the unmerged paths
+    bool merge_in_progress();
+    std::vector<std::pair<std::string, std::string>> load_conflicts();
+    void resolve_conflict(const std::string &path);
+    bool commit_with_parents(const std::string &message, const std::string &second_parent);
+
     // refs and tags (implemented in src/Refs.cpp)
     std::string current_branch();
     bool valid_ref_name(const std::string &name);
@@ -85,7 +96,8 @@ private:
     bool tag_exists(const std::string &name);
     std::string resolve_target(const std::string &name, std::string &kind);
     void restore_tree(const Commit &target);
-    bool is_ancestor(const std::string &ancestor, const std::string &from, int depth = 0);
+    bool is_ancestor(const std::string &ancestor, const std::string &from);
+    std::string merge_base(const std::string &a, const std::string &b);
     bool working_tree_dirty();
 
     // .mygitignore matching
