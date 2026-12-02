@@ -27,6 +27,7 @@ void print_help()
     cout << "  cat-file <hash>       dump a raw object or commit record\n";
     cout << "  restore <file>        discard unstaged edits, back to HEAD's content\n";
     cout << "  rm [--cached] <file>  remove a file, staging the deletion\n";
+    cout << "  stash                 park tracked changes; pop|apply|list|drop them\n";
     cout << "  help                  show this message\n";
     cout << "  version               print the version\n\n";
     cout << "Respects .mygitignore; colors only when stdout is a terminal.\n";
@@ -147,6 +148,24 @@ int main(int argc, char *argv[])
         else
             for (int i = 2; i < argc; ++i)
                 ok = git.remove_file(argv[i]) && ok;
+    }
+    else if (cmd == "stash")
+    {
+        if (argc == 2)
+            ok = git.stash();
+        else if (string(argv[2]) == "list")
+            ok = git.stash_list();
+        else if (string(argv[2]) == "pop")
+            ok = git.stash_pop(true);
+        else if (string(argv[2]) == "apply")
+            ok = git.stash_pop(false);
+        else if (string(argv[2]) == "drop")
+            ok = git.stash_drop();
+        else
+        {
+            cerr << "error: unknown stash subcommand; try 'mygit help'." << endl;
+            ok = false;
+        }
     }
     else
     {
