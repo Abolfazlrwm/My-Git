@@ -1,6 +1,7 @@
 #include "MyGit.hpp"
 #include "SHA256.hpp"
 #include "Diff.hpp"
+#include "Merge.hpp"
 #include "Term.hpp"
 #include "version.hpp"
 #include <iomanip>
@@ -107,11 +108,18 @@ bool MyGit::add(const string &filename)
     auto index = load_index();
     index[filename] = file_hash;
     save_index(index);
+    // staging a conflicted path is how a merge conflict gets resolved
+    resolve_conflict(filename);
     cout << "Staged file: " << filename << endl;
     return true;
 }
 
 bool MyGit::commit(const string &message)
+{
+    return commit_with_parents(message, "");
+}
+
+bool MyGit::commit_with_parents(const string &message, const string &explicit_second)
 {
     if (!repo_exists())
     {
@@ -119,6 +127,7 @@ bool MyGit::commit(const string &message)
         return false;
     }
 
+    const bool concluding = merge_in_progress();
     auto index = load_index();
     if (index.empty())
     {
@@ -127,23 +136,42 @@ bool MyGit::commit(const string &message)
     }
 
     Commit head = load_commit_object(get_head_commit_hash());
-    if (!head.id.empty() && index == head.files)
+    // a merge commit records the resolution itself, so the usual
+    // "index matches HEAD" refusal does not apply mid-merge
+    if (!concluding && explicit_second.empty() && !head.id.empty() &&
+        index == head.files)
     {
         cout << "Nothing to commit (staging area matches last commit)." << endl;
         return false;
     }
 
+    string second_parent = explicit_second;
+    if (second_parent.empty() && concluding)
+        second_parent = read_file(merge_head_file);
+    while (!second_parent.empty() &&
+           (second_parent.back() == '\n' || second_parent.back() == '\r'))
+        second_parent.pop_back();
+
+    if (concluding && !load_conflicts().empty())
+    {
+        cerr << "error: unresolved conflicts remain; 'mygit status' lists them - "
+             << "resolve each file, 'mygit add' it, then commit." << endl;
+        return false;
+    }
+
     Commit c;
     c.parent_id = head.id;
+    c.second_parent_id = second_parent;
     c.message = message;
     c.timestamp = get_current_time();
     c.files = index;
 
-    // the id covers the parent, the message, the microsecond timestamp and
-    // the exact content being committed, so identical snapshots collapse
-    // to one id
+    // the id covers both parents, the message, the microsecond timestamp
+    // and the exact content being committed, so identical snapshots
+    // collapse to one id; with an empty second parent the input matches
+    // the pre-merge format byte for byte, keeping old ids stable
     stringstream ss;
-    ss << c.parent_id << c.message << c.timestamp;
+    ss << c.parent_id << c.second_parent_id << c.message << c.timestamp;
     for (auto const &item : c.files)
         ss << item.first << item.second;
     c.id = hash_content(ss.str());
@@ -156,6 +184,13 @@ bool MyGit::commit(const string &message)
     save_commit_object(c);
     update_head(c.id);
     save_index(c.files); // staging area now matches HEAD, like git
+
+    if (concluding)
+    {
+        error_code ec;
+        std::filesystem::remove(merge_head_file, ec);
+        std::filesystem::remove(conflicts_file, ec);
+    }
 
     // attached HEAD names the branch; detached says so, like git does
     string branch = current_branch();
@@ -175,19 +210,35 @@ bool MyGit::log(bool oneline)
         return false;
     }
 
-    string current = get_head_commit_hash();
-    if (current.empty())
+    string start = get_head_commit_hash();
+    if (start.empty())
     {
         cout << "No commits found." << endl;
         return false;
     }
 
-    while (!current.empty())
+    // walk both parents of every merge commit, report each commit once,
+    // newest first (ISO timestamps sort as strings; ids break ties)
+    vector<Commit> chain;
+    set<string> seen;
+    vector<string> queue{start};
+    for (size_t i = 0; i < queue.size() && seen.size() < 100000; ++i)
     {
-        Commit c = load_commit_object(current);
-        if (c.id.empty())
-            break;
+        Commit c = load_commit_object(queue[i]);
+        if (c.id.empty() || !seen.insert(c.id).second)
+            continue;
+        chain.push_back(c);
+        if (!c.parent_id.empty())
+            queue.push_back(c.parent_id);
+        if (!c.second_parent_id.empty())
+            queue.push_back(c.second_parent_id);
+    }
+    sort(chain.begin(), chain.end(), [](const Commit &a, const Commit &b)
+         { return a.timestamp != b.timestamp ? a.timestamp > b.timestamp
+                                             : a.id < b.id; });
 
+    for (const Commit &c : chain)
+    {
         if (oneline)
         {
             cout << "* " << term::yellow() << c.id.substr(0, 7) << term::reset()
@@ -196,11 +247,13 @@ bool MyGit::log(bool oneline)
         else
         {
             cout << "Commit:  " << term::yellow() << c.id << term::reset() << endl;
+            if (!c.second_parent_id.empty())
+                cout << "Merge:   " << c.parent_id.substr(0, 7) << " "
+                     << c.second_parent_id.substr(0, 7) << endl;
             cout << "Date:    " << c.timestamp << endl;
             cout << "Message: " << c.message << endl;
             cout << "-----------------------------------" << endl;
         }
-        current = c.parent_id;
     }
     return true;
 }
@@ -210,6 +263,16 @@ bool MyGit::checkout(const string &target)
     if (!repo_exists())
     {
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
+        return false;
+    }
+
+    // switching branches mid-merge would leave MERGE_HEAD pointing across
+    // branches; finishing or aborting first keeps the state coherent
+    if (merge_in_progress())
+    {
+        cerr << "error: a merge is in progress; conclude it ('mygit commit') "
+             << "or back out ('mygit merge --abort') before switching branches"
+             << endl;
         return false;
     }
 
@@ -363,11 +426,28 @@ void MyGit::save_index(const map<string, string> &idx)
 void MyGit::save_commit_object(const Commit &c)
 {
     ofstream f((commits_dir + "/" + c.id).c_str());
-    f << c.parent_id << "\n"
-      << c.timestamp << "\n"
+    f << c.parent_id << "\n";
+    // merge commits carry the second parent as an extra leading line; a
+    // loader recognizes it by shape, so v1.4 records read unchanged
+    if (!c.second_parent_id.empty())
+        f << c.second_parent_id << "\n";
+    f << c.timestamp << "\n"
       << c.message << "\n--FILES--\n";
     for (auto const &item : c.files)
         f << item.first << " " << item.second << endl;
+}
+
+// commit ids are 64 lowercase hex chars; the ISO timestamp always
+// carries '-' and ':', so the shape alone tells a second parent line
+// from the date line that follows it
+bool looks_like_commit_id(const string &line)
+{
+    if (line.size() != 64)
+        return false;
+    for (char ch : line)
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+            return false;
+    return true;
 }
 
 Commit MyGit::load_commit_object(const string &hash)
@@ -378,7 +458,16 @@ Commit MyGit::load_commit_object(const string &hash)
         return c;
     c.id = hash;
     getline(f, c.parent_id);
-    getline(f, c.timestamp);
+    string next;
+    if (getline(f, next) && looks_like_commit_id(next))
+    {
+        c.second_parent_id = next;
+        getline(f, c.timestamp);
+    }
+    else
+    {
+        c.timestamp = next;
+    }
     getline(f, c.message);
     string line;
     while (getline(f, line) && line != "--FILES--")
@@ -421,6 +510,45 @@ void MyGit::update_head(const string &hash)
         write_file(head_file, hash);
 }
 
+bool MyGit::merge_in_progress()
+{
+    return file_exists(merge_head_file);
+}
+
+// the conflicts file lists one unmerged path per line as "<kind> <path>"
+vector<pair<string, string>> MyGit::load_conflicts()
+{
+    vector<pair<string, string>> out;
+    ifstream f(conflicts_file.c_str());
+    string kind, path;
+    while (f >> kind >> path)
+        out.push_back({kind, path});
+    return out;
+}
+
+// staging or removing a conflicted path marks it resolved; an empty list
+// lets 'mygit commit' conclude the merge with both parents
+void MyGit::resolve_conflict(const string &path)
+{
+    auto list = load_conflicts();
+    bool found = false;
+    for (auto const &item : list)
+        if (item.second == path)
+            found = true;
+    if (!found)
+        return;
+
+    ofstream f(conflicts_file.c_str());
+    for (auto const &item : list)
+        if (item.second != path)
+            f << item.first << " " << item.second << "\n";
+    if (list.size() == 1)
+    {
+        error_code ec;
+        std::filesystem::remove(conflicts_file, ec);
+    }
+}
+
 bool MyGit::status()
 {
     if (!repo_exists())
@@ -432,6 +560,12 @@ bool MyGit::status()
     auto idx = load_index();
     Commit head = load_commit_object(get_head_commit_hash());
 
+    // paths still in conflict are reported on their own; they must not
+    // also appear as staged or unstaged noise
+    set<string> conflicted;
+    for (auto const &item : load_conflicts())
+        conflicted.insert(item.second);
+
     string branch = current_branch();
     if (branch.empty())
     {
@@ -442,6 +576,8 @@ bool MyGit::status()
     {
         cout << "On branch " << term::bold() << branch << term::reset() << endl;
     }
+    if (merge_in_progress() && conflicted.empty())
+        cout << "All conflicts fixed; run 'mygit commit' to conclude the merge." << endl;
 
     // diff between the last commit and the staging area; a path tracked by
     // HEAD but missing from the index is a staged deletion (mygit rm)
@@ -449,6 +585,8 @@ bool MyGit::status()
     set<string> reported;
     for (auto const &item : idx)
     {
+        if (conflicted.count(item.first))
+            continue;
         auto it = head.files.find(item.first);
         if (it == head.files.end() || it->second != item.second)
         {
@@ -464,6 +602,8 @@ bool MyGit::status()
     }
     for (auto const &item : head.files)
     {
+        if (conflicted.count(item.first))
+            continue;
         if (!idx.count(item.first))
         {
             if (!staged_any)
@@ -481,6 +621,8 @@ bool MyGit::status()
     bool dirty_any = false;
     for (auto const &item : idx)
     {
+        if (conflicted.count(item.first))
+            continue;
         if (!file_exists(item.first))
         {
             if (!dirty_any)
@@ -529,6 +671,28 @@ bool MyGit::status()
             continue;
         untracked.insert(path);
     }
+
+    // unmerged paths sit between the staged and unstaged sections, like git
+    auto conflicts = load_conflicts();
+    if (!conflicts.empty())
+    {
+        cout << term::bold() << "Unmerged paths:" << term::reset() << endl;
+        for (auto const &item : conflicts)
+        {
+            // kind names which side deleted, when that is the conflict
+            const string &kind = item.first;
+            string label = "both modified: ";
+            if (kind == "delete-modify")
+                label = "deleted by them: ";
+            else if (kind == "modify-delete")
+                label = "deleted by us:   ";
+            cout << "  " << label
+                 << term::red() << item.second << term::reset() << endl;
+        }
+        cout << "fix conflicts, 'mygit add' each resolved file, then commit" << endl;
+        return true;
+    }
+
     if (!untracked.empty())
     {
         cout << term::bold() << "Untracked files:" << term::reset() << endl;
@@ -538,9 +702,9 @@ bool MyGit::status()
         return true;
     }
 
-    if (!staged_any && !dirty_any)
+    if (!staged_any && !dirty_any && !merge_in_progress())
         cout << "nothing to commit, working tree clean" << endl;
-    else if (!staged_any)
+    else if (!staged_any && !merge_in_progress())
         cout << "no changes added to commit (stage with 'mygit add')" << endl;
     return true;
 }
@@ -648,6 +812,8 @@ bool MyGit::show(const string &hash)
         cout << "branch " << hash << endl;
     if (!c.parent_id.empty())
         cout << "parent " << c.parent_id << endl;
+    if (!c.second_parent_id.empty())
+        cout << "parent " << c.second_parent_id << endl;
     cout << "Date:    " << c.timestamp << endl;
     cout << "Message: " << c.message << endl;
     cout << "Files:" << endl;
@@ -770,6 +936,9 @@ bool MyGit::remove_file(const string &filename)
         remove(filename.c_str());
     index.erase(filename);
     save_index(index);
+    // deleting a conflicted path is also a valid resolution (accept the
+    // deletion side of a modify/delete conflict)
+    resolve_conflict(filename);
     cout << "Removed '" << filename << "'" << endl;
     return true;
 }

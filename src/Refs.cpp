@@ -2,12 +2,15 @@
 // (symbolic HEAD, ancestry walks) reads differently from the object-store
 // code in MyGit.cpp.
 #include "MyGit.hpp"
+#include "Merge.hpp"
 #include "Term.hpp"
 
 #include <iostream>
 #include <fstream>
 #include <algorithm>
 #include <filesystem>
+#include <set>
+#include <vector>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -199,31 +202,81 @@ bool MyGit::delete_branch(const string &name, bool force)
     return true;
 }
 
-// walk the parent chain from `from` down to `ancestor`; depth-capped so a
-// corrupted repository cannot spin the process forever
-bool MyGit::is_ancestor(const string &ancestor, const string &from, int depth)
+// walk every parent edge (merge commits carry two) from `from` looking
+// for `ancestor`; the visited set keeps diamond histories from looping
+bool MyGit::is_ancestor(const string &ancestor, const string &from)
 {
-    if (depth > 100000 || ancestor.empty() || from.empty())
+    if (ancestor.empty() || from.empty())
         return false;
-    string current = from;
-    while (!current.empty())
+    set<string> seen;
+    vector<string> queue{from};
+    for (size_t i = 0; i < queue.size() && seen.size() < 100000; ++i)
     {
+        const string current = queue[i];
         if (current == ancestor)
             return true;
+        if (!seen.insert(current).second)
+            continue;
         Commit c = load_commit_object(current);
         if (c.id.empty())
-            return false;
-        current = c.parent_id;
-        ++depth;
-        if (depth > 100000)
-            return false;
+            continue;
+        if (!c.parent_id.empty())
+            queue.push_back(c.parent_id);
+        if (!c.second_parent_id.empty())
+            queue.push_back(c.second_parent_id);
     }
     return false;
 }
 
-// fast-forward only: the current branch simply slides up to the target.
-// Diverged histories are refused loudly instead of inventing merge commits
-// the object model cannot represent yet.
+// the closest commit reachable from both tips: collect everything reachable
+// from `a`, then walk from `b` (both parent edges everywhere) and return
+// the first commit that is also in a's set. No common commit means the
+// histories are unrelated and the caller refuses.
+string MyGit::merge_base(const string &a, const string &b)
+{
+    if (a.empty() || b.empty())
+        return "";
+    set<string> reach_a;
+    vector<string> qa{a};
+    for (size_t i = 0; i < qa.size() && reach_a.size() < 100000; ++i)
+    {
+        if (!reach_a.insert(qa[i]).second)
+            continue;
+        Commit c = load_commit_object(qa[i]);
+        if (c.id.empty())
+            continue;
+        if (!c.parent_id.empty())
+            qa.push_back(c.parent_id);
+        if (!c.second_parent_id.empty())
+            qa.push_back(c.second_parent_id);
+    }
+
+    set<string> seen_b;
+    vector<string> qb{b};
+    for (size_t i = 0; i < qb.size() && seen_b.size() < 100000; ++i)
+    {
+        const string current = qb[i];
+        if (reach_a.count(current))
+            return current;
+        if (!seen_b.insert(current).second)
+            continue;
+        Commit c = load_commit_object(current);
+        if (c.id.empty())
+            continue;
+        if (!c.parent_id.empty())
+            qb.push_back(c.parent_id);
+        if (!c.second_parent_id.empty())
+            qb.push_back(c.second_parent_id);
+    }
+    return "";
+}
+
+// three-way merge. Fast-forward stays what it was: the current branch
+// slides up to the target. Diverged histories now merge for real: the
+// closest common ancestor is the base, every file is resolved against
+// base/ours/theirs, clean results are staged and auto-committed with two
+// parents, and touching edits leave conflict markers plus enough state
+// ('mygit merge --abort', 'mygit status') to recover either way.
 bool MyGit::merge(const string &name)
 {
     if (!repo_exists())
@@ -231,9 +284,17 @@ bool MyGit::merge(const string &name)
         cerr << "fatal: not a MyGit repository (run 'mygit init' first)" << endl;
         return false;
     }
+    if (name == "--abort")
+        return merge_abort();
     if (!branch_exists(name))
     {
         cerr << "merge: '" << name << "' is not a branch here." << endl;
+        return false;
+    }
+    if (merge_in_progress())
+    {
+        cerr << "error: a merge is already in progress; resolve it with "
+             << "'mygit add', or back out with 'mygit merge --abort'." << endl;
         return false;
     }
 
@@ -255,22 +316,210 @@ bool MyGit::merge(const string &name)
         cout << "Already up to date. (" << name << " is behind)" << endl;
         return true;
     }
-    if (!is_ancestor(head, target))
+    // nothing below moves files on a no-op, but a real merge must not
+    // stomp unstaged work - the guard both paths share
+    if (working_tree_dirty())
     {
-        cerr << "merge: histories diverged; only fast-forward merges are "
-             << "supported right now." << endl;
+        cerr << "error: cannot merge: your working tree has unstaged changes; "
+             << "commit or 'mygit restore' them first" << endl;
+        return false;
+    }
+    if (is_ancestor(head, target))
+    {
+        // moving to the tip of <name> is a pure ff: the tree rewrite is
+        // the same code path checkout uses, then the ref moves
+        Commit tip = load_commit_object(target);
+        restore_tree(tip);
+        update_head(target);
+        cout << "Fast-forward" << endl;
+        cout << "  " << head.substr(0, 7) << " -> " << term::yellow()
+             << target.substr(0, 7) << term::reset()
+             << " (" << name << ")" << endl;
+        return true;
+    }
+
+    const string base = merge_base(head, target);
+    if (base.empty())
+    {
+        cerr << "error: refusing to merge unrelated histories "
+             << "(no common ancestor)." << endl;
         return false;
     }
 
-    // moving to the tip of <name> is a pure ff: the tree rewrite is the
-    // same code path checkout uses, then the ref moves
-    Commit tip = load_commit_object(target);
-    restore_tree(tip);
-    update_head(target);
-    cout << "Fast-forward" << endl;
-    cout << "  " << head.substr(0, 7) << " -> " << term::yellow()
-         << target.substr(0, 7) << term::reset()
-         << " (" << name << ")" << endl;
+    const Commit base_c = load_commit_object(base);
+    const Commit ours_c = load_commit_object(head);
+    const Commit theirs_c = load_commit_object(target);
+
+    // every path any of the three snapshots mentions
+    set<string> paths;
+    for (const auto &tree : {base_c.files, ours_c.files, theirs_c.files})
+        for (const auto &item : tree)
+            paths.insert(item.first);
+
+    auto object_of = [&](const map<string, string> &tree, const string &path)
+    {
+        return read_file(objects_dir + "/" + tree.at(path));
+    };
+
+    map<string, string> merged_index;
+    vector<pair<string, string>> conflicts; // kind, path
+    vector<string> auto_merged;
+
+    for (const string &path : paths)
+    {
+        const bool has_b = base_c.files.count(path) > 0;
+        const bool has_o = ours_c.files.count(path) > 0;
+        const bool has_t = theirs_c.files.count(path) > 0;
+        const string hb = has_b ? base_c.files.at(path) : "";
+        const string ho = has_o ? ours_c.files.at(path) : "";
+        const string ht = has_t ? theirs_c.files.at(path) : "";
+
+        if (!has_o && !has_t)
+            continue; // both sides deleted it
+        if (has_o && has_t && ho == ht)
+        {
+            merged_index[path] = ho; // same content on both sides
+            continue;
+        }
+
+        if (has_o && !has_t)
+        {
+            if (!has_b)
+            {
+                merged_index[path] = ho; // ours added it, theirs never had it
+                continue;
+            }
+            if (hb == ho)
+            {
+                // theirs deleted what we never touched: apply the deletion
+                error_code ec;
+                fs::remove(path, ec);
+                continue;
+            }
+            // we edited, they deleted: keep our version on disk
+            merged_index[path] = ho;
+            conflicts.push_back({"delete-modify", path});
+            continue;
+        }
+        if (!has_o && has_t)
+        {
+            if (!has_b)
+            {
+                write_file(path, object_of(theirs_c.files, path));
+                merged_index[path] = ht; // theirs added it
+                continue;
+            }
+            if (hb == ht)
+            {
+                // we deleted what they never touched: stay deleted
+                continue;
+            }
+            // they edited, we deleted: leave their version in the tree
+            write_file(path, object_of(theirs_c.files, path));
+            merged_index[path] = ht;
+            conflicts.push_back({"modify-delete", path});
+            continue;
+        }
+
+        // both sides present with different content
+        const string base_text = has_b ? object_of(base_c.files, path) : "";
+        const string ours_text = object_of(ours_c.files, path);
+        const string theirs_text = object_of(theirs_c.files, path);
+        merging::MergeResult m =
+            merging::three_way(base_text, ours_text, theirs_text, "HEAD", name);
+        write_file(path, m.text);
+        const string merged_hash = hash_content(m.text);
+        write_file(objects_dir + "/" + merged_hash, m.text);
+        merged_index[path] = merged_hash;
+        if (m.clean)
+            auto_merged.push_back(path);
+        else
+            conflicts.push_back({"content", path});
+    }
+
+    // git prints the informational lines before the verdict
+    for (const string &path : auto_merged)
+        cout << "Auto-merging " << path << endl;
+    for (const auto &item : conflicts)
+    {
+        if (item.first == "content")
+            cout << term::red() << "CONFLICT (content): Merge conflict in "
+                 << item.second << term::reset() << endl;
+        else if (item.first == "modify-delete")
+            cout << term::red()
+                 << "CONFLICT (modify/delete): " << item.second
+                 << " deleted in HEAD and modified in " << name
+                 << ". Version " << name << " left in the tree."
+                 << term::reset() << endl;
+        else
+            cout << term::red()
+                 << "CONFLICT (modify/delete): " << item.second
+                 << " modified in HEAD and deleted in " << name
+                 << ". Version HEAD left in the tree."
+                 << term::reset() << endl;
+    }
+
+    save_index(merged_index);
+
+    if (!conflicts.empty())
+    {
+        // leave enough state to finish or back out
+        write_file(merge_head_file, target);
+        ofstream f(conflicts_file.c_str());
+        for (const auto &item : conflicts)
+            f << item.first << " " << item.second << "\n";
+        cout << "Automatic merge failed; fix conflicts and then commit the result." << endl;
+        return false;
+    }
+
+    cout << "Merge made by the three-way merge." << endl;
+    return commit_with_parents("Merge branch '" + name + "'", target);
+}
+
+// back out of a conflicted merge: restore the pre-merge tree, clear the
+// state. Work unrelated to the merge is protected - the abort refuses
+// rather than quietly discarding it.
+bool MyGit::merge_abort()
+{
+    if (!merge_in_progress())
+    {
+        cerr << "error: no merge in progress; nothing to abort." << endl;
+        return false;
+    }
+
+    set<string> conflicted;
+    for (const auto &item : load_conflicts())
+        conflicted.insert(item.second);
+
+    Commit head = load_commit_object(get_head_commit_hash());
+    auto index = load_index();
+    for (const auto &item : index)
+    {
+        if (conflicted.count(item.first))
+            continue; // conflict markers are expected noise here
+        if (!file_exists(item.first) ||
+            hash_content(read_file(item.first)) != item.second)
+        {
+            cerr << "error: cannot abort safely: '" << item.first
+                 << "' has changes that are not part of the merge; "
+                 << "commit or restore them first." << endl;
+            return false;
+        }
+    }
+
+    // files the merge brought in leave the disk; HEAD's snapshot returns
+    for (const auto &item : index)
+        if (!head.files.count(item.first))
+        {
+            error_code ec;
+            fs::remove(item.first, ec);
+        }
+    restore_tree(head);
+
+    error_code ec;
+    fs::remove(merge_head_file, ec);
+    fs::remove(conflicts_file, ec);
+    cout << "Merge aborted; back at " << head.id.substr(0, 7) << endl;
     return true;
 }
 

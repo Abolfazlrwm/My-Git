@@ -32,7 +32,7 @@ _mygit()
             fi
             return ;;
         merge)
-            COMPREPLY=($(compgen -W "$branches" -- "$cur")); return ;;
+            COMPREPLY=($(compgen -W "--abort $branches" -- "$cur")); return ;;
     esac
 
     COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
