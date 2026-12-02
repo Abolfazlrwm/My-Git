@@ -5,15 +5,17 @@
 MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
-`init`, `add`, `commit`, `log`, `diff`, `status`, `branch`, `merge`, `tag`,
+`init` (or `clone` from an existing local repository), `add`, `commit`,
+`log`, `diff`, `status`, `branch`, `merge`, `tag`,
 `checkout`, `show`, `restore`, `rm`, `stash` — including three-way merges with
 git-style conflict markers when branches diverge, and git-style
 `pre-commit`/`post-commit` hooks that let a script veto or observe every
 commit.
 
-It is not a git replacement and it is not trying to be one — no remotes, no
-clone, no packfiles. It is a from-scratch implementation of the core ideas in
-about 3,100 lines of C++17 with no external libraries, down to the SHA-256
+It is not a git replacement and it is not trying to be one — no network
+remotes, no packfiles (`clone` copies a repository across local paths).
+It is a from-scratch implementation of the core ideas in
+about 3,200 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -106,6 +108,7 @@ nothing to commit, working tree clean
 | Command | What it does |
 | --- | --- |
 | `init` | create `.mygit/` in the current directory |
+| `clone <src> [dst]` | copy an existing repository across local paths: store verbatim, HEAD's tree materialized, runtime state stays behind |
 | `add <file>...` | stage one or more files (`.mygitignore` respected) |
 | `commit -m <msg>` | snapshot the staging area |
 | `log [--oneline]` | walk the commit chain, newest first |
@@ -210,7 +213,9 @@ Saying this up front, since it is a learning project:
   detection, no octopus merges, and edits with no unchanged line between
   them conflict even when they would not overlap. Add/add over an empty
   base always conflicts.
-- No remotes: no clone, push, pull. Everything is a single local repository.
+- No network remotes: no push, pull or fetch. `clone` copies a repository
+  across local paths (the store travels verbatim; merge state, stash and
+  hooks stay behind); everything else is a single local repository.
 - Commit ids fold in a microsecond timestamp: two commits that share
   parents, message and tree inside the same microsecond would collapse into
   one id — unreachable in practice, but the model allows it.
@@ -247,10 +252,11 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 239 end-to-end checks in a throwaway directory — the
-happy path (init, add, commit, diff, show, log, branch, merge, tag,
+`scripts/test.sh` runs 266 end-to-end checks in a throwaway directory — the
+happy path (init, clone, add, commit, diff, show, log, branch, merge, tag,
 restore, checkout, cat-file) plus the error paths (double init, missing
-files, unknown hashes, dirty checkouts, conflicted merges, forced deletions),
+files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
+bad clone sources),
 exit-code assertions, so refusals are visible to scripts, not just
 printed, pinning tests for the diff hunk grouping, the real SGR color
 codes, the ISO commit dates, the same-second commit collision, and the

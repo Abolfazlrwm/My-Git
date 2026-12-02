@@ -86,7 +86,7 @@ intact for a retry.
 ### Sanitizers
 
 CI has a job that rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer
-and runs the full suite again — the same 239 checks, watching for memory
+and runs the full suite again — the same 266 checks, watching for memory
 errors and UB instead of output strings. To reproduce it locally:
 
 ```bash
