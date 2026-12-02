@@ -48,6 +48,13 @@ public:
     bool list_tags();
     bool delete_tag(const std::string &name);
 
+    // stash: park the tracked working tree, then bring it back later.
+    // pop drops the entry after a clean apply; apply always keeps it
+    bool stash();
+    bool stash_list();
+    bool stash_pop(bool drop_after);
+    bool stash_drop();
+
     // 'checkout -b': create the branch at HEAD and switch to it in one step
     bool checkout_new_branch(const std::string &name);
 
@@ -65,6 +72,7 @@ private:
     const std::string ignore_file = ".mygitignore";
     const std::string merge_head_file = ".mygit/MERGE_HEAD";
     const std::string conflicts_file = ".mygit/conflicts";
+    const std::string stash_file = ".mygit/stash";
 
     bool directory_exists(const std::string &path);
     bool file_exists(const std::string &path);
@@ -102,6 +110,12 @@ private:
 
     // .mygitignore matching
     bool is_ignored(const std::string &path);
+
+    // stash plumbing (implemented in src/Stash.cpp): the stack file holds
+    // one commit id per line, newest first; each entry is a real commit
+    // object whose tree is the parked working tree
+    std::vector<std::string> load_stash();
+    void save_stash(const std::vector<std::string> &entries);
 };
 
 #endif
