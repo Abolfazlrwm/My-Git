@@ -322,7 +322,7 @@ out=$("$MYGIT" merge dev 2>&1); check "redundant merge is a no-op" "Already up t
 out=$("$MYGIT" branch -d dev 2>&1); check "merged branch deletes" "Deleted branch 'dev'" "$out"
 out=$("$MYGIT" checkout dev 2>&1); check "deleted branch is gone" "not a branch" "$out"
 
-# a diverged branch must be refused, not invented
+# ---- three-way merge: diverged branches now merge for real -------------
 "$MYGIT" branch topic >/dev/null
 "$MYGIT" checkout topic >/dev/null
 echo topic > topic.txt
@@ -332,9 +332,204 @@ echo topic > topic.txt
 echo more > more.txt
 "$MYGIT" add more.txt >/dev/null
 "$MYGIT" commit -m "master moves on" >/dev/null
-out=$("$MYGIT" merge topic 2>&1); check "diverged merge refused" "diverged" "$out"
-out=$("$MYGIT" branch -d topic 2>&1); check "unmerged delete needs -D" "not fully merged" "$out"
-out=$("$MYGIT" branch -D topic 2>&1); check "forced delete works" "Deleted branch 'topic'" "$out"
+log_before=$("$MYGIT" log --oneline | wc -l)
+"$MYGIT" merge topic >/dev/null 2>&1; rc=$?; expect_ok "diverged merge exits zero" "$rc"
+check_file "merge brought topic.txt over" "topic.txt"
+out=$("$MYGIT" log --oneline 2>&1)
+check "merge commit in log" "Merge branch 'topic'" "$out"
+check "both sides visible in log" "topic work" "$out"
+log_after=$(grep -c '^\* ' <<<"$out")
+# two entries appear: the merge commit and the previously invisible topic work
+check "log lists every commit once" "$((log_before + 2))" "$log_after"
+check_missing "clean merge leaves no MERGE_HEAD" ".mygit/MERGE_HEAD"
+out=$("$MYGIT" status 2>&1); check "clean merge leaves tree clean" "nothing added to commit" "$out"
+out=$("$MYGIT" branch -d topic 2>&1); check "branch reachable via second parent deletes" "Deleted branch 'topic'" "$out"
+out=$("$MYGIT" show HEAD 2>&1)
+parents=$(grep -c '^parent ' <<<"$out"); check "show prints two parents" "2" "$parents"
+out=$("$MYGIT" log 2>&1); check "log names the merge parents" "Merge:   " "$out"
+
+# ---- three-way merge: one file, separated edits -------------------------
+printf 'a\nb\nc\nd\ne\nf\ng\nh\n' > shared.txt
+"$MYGIT" add shared.txt >/dev/null
+"$MYGIT" commit -m "shared base" >/dev/null
+"$MYGIT" checkout -b side >/dev/null
+printf 'a\nb\nSIDE-TOP\nd\ne\nf\ng\nh\n' > shared.txt
+"$MYGIT" add shared.txt >/dev/null
+"$MYGIT" commit -m "side edits the top" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'a\nb\nc\nd\ne\nf\nSIDE-BOTTOM\nh\n' > shared.txt
+"$MYGIT" add shared.txt >/dev/null
+"$MYGIT" commit -m "master edits the bottom" >/dev/null
+out=$("$MYGIT" merge side 2>&1)
+check "auto-merge announces the file" "Auto-merging shared.txt" "$out"
+out=$(cat shared.txt)
+check "auto-merge keeps their top edit" "SIDE-TOP" "$out"
+check "auto-merge keeps our bottom edit" "SIDE-BOTTOM" "$out"
+middle=$(sed -n '4p' shared.txt); check "auto-merge keeps untouched lines" "d" "$middle"
+"$MYGIT" branch -d side >/dev/null
+
+# ---- conflicts: markers, exit codes, resolution -------------------------
+printf '1\n2\n3\n' > conflict.txt
+"$MYGIT" add conflict.txt >/dev/null
+"$MYGIT" commit -m "conflict base" >/dev/null
+"$MYGIT" checkout -b rival >/dev/null
+printf '1\nRIVAL\n3\n' > conflict.txt
+"$MYGIT" add conflict.txt >/dev/null
+"$MYGIT" commit -m "rival edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf '1\nMASTER\n3\n' > conflict.txt
+"$MYGIT" add conflict.txt >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+"$MYGIT" merge rival >/dev/null 2>&1; rc=$?; expect_fail "conflicted merge exits nonzero" "$rc"
+out=$("$MYGIT" merge rival 2>&1); check "second merge refused mid-merge" "already in progress" "$out"
+out=$(cat conflict.txt)
+check "ours marker present" "<<<<<<< HEAD" "$out"
+check "separator present" "=======" "$out"
+check "theirs marker present" ">>>>>>> rival" "$out"
+check "ours content inside markers" "MASTER" "$out"
+check "theirs content inside markers" "RIVAL" "$out"
+check_file "conflict leaves MERGE_HEAD" ".mygit/MERGE_HEAD"
+out=$("$MYGIT" status 2>&1)
+check "status shows unmerged section" "Unmerged paths:" "$out"
+check "status labels both modified" "both modified:" "$out"
+out=$("$MYGIT" commit -m "too early" 2>&1); check "commit refused mid-conflict" "unresolved conflicts" "$out"
+"$MYGIT" commit -m "too early" >/dev/null 2>&1; rc=$?; expect_fail "commit mid-conflict exits nonzero" "$rc"
+out=$("$MYGIT" checkout rival 2>&1); check "checkout refused mid-merge" "merge is in progress" "$out"
+printf '1\nBOTH\n3\n' > conflict.txt
+"$MYGIT" add conflict.txt >/dev/null
+out=$("$MYGIT" status 2>&1); check "resolved status prompts commit" "All conflicts fixed" "$out"
+"$MYGIT" commit -m "combine both edits" >/dev/null 2>&1; rc=$?; expect_ok "commit after resolution exits zero" "$rc"
+check_missing "concluded merge clears MERGE_HEAD" ".mygit/MERGE_HEAD"
+out=$("$MYGIT" status 2>&1); check "concluded merge is clean" "nothing added to commit" "$out"
+out=$("$MYGIT" show HEAD 2>&1); parents=$(grep -c '^parent ' <<<"$out"); check "resolution commit has two parents" "2" "$parents"
+out=$("$MYGIT" log --oneline 2>&1); check "rival work visible after conclude" "rival edit" "$out"
+"$MYGIT" branch -d rival >/dev/null
+
+# ---- merge --abort -------------------------------------------------------
+printf 'x\ny\nz\n' > abort.txt
+"$MYGIT" add abort.txt >/dev/null
+"$MYGIT" commit -m "abort base" >/dev/null
+"$MYGIT" checkout -b breaker >/dev/null
+printf 'x\nBREAKER\nz\n' > abort.txt
+"$MYGIT" add abort.txt >/dev/null
+"$MYGIT" commit -m "breaker edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'x\nMASTER\nz\n' > abort.txt
+"$MYGIT" add abort.txt >/dev/null
+"$MYGIT" commit -m "master abort edit" >/dev/null
+"$MYGIT" merge breaker >/dev/null 2>&1
+out=$("$MYGIT" merge --abort 2>&1); check "abort announces itself" "Merge aborted" "$out"
+out=$(cat abort.txt)
+check "abort restores our content" "MASTER" "$out"
+markers=$(grep -c '<<<<<<<' <<<"$out"); check "abort removed the markers" "0" "$markers"
+check_missing "abort clears MERGE_HEAD" ".mygit/MERGE_HEAD"
+out=$("$MYGIT" status 2>&1); check "abort leaves tree clean" "nothing added to commit" "$out"
+out=$("$MYGIT" merge --abort 2>&1); check "abort without a merge refused" "no merge in progress" "$out"
+"$MYGIT" branch -D breaker >/dev/null
+
+# ---- modify/delete and one-sided deletions ------------------------------
+echo shared > md.txt
+"$MYGIT" add md.txt >/dev/null
+"$MYGIT" commit -m "md base" >/dev/null
+"$MYGIT" checkout -b deleter >/dev/null
+"$MYGIT" rm md.txt >/dev/null
+"$MYGIT" commit -m "deleter removes md" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo "edited on master" > md.txt
+"$MYGIT" add md.txt >/dev/null
+"$MYGIT" commit -m "master edits md" >/dev/null
+"$MYGIT" merge deleter >/dev/null 2>&1; rc=$?; expect_fail "modify/delete exits nonzero" "$rc"
+out=$("$MYGIT" status 2>&1); check "modify/delete labeled by side" "deleted by them:" "$out"
+check_file "modify/delete keeps our file" "md.txt"
+out=$(cat md.txt); check "kept file holds our edit" "edited on master" "$out"
+"$MYGIT" rm md.txt >/dev/null   # resolving by accepting the deletion
+out=$("$MYGIT" status 2>&1); check "rm resolves the conflict" "All conflicts fixed" "$out"
+"$MYGIT" commit -m "accept deletion" >/dev/null 2>&1; rc=$?; expect_ok "commit after rm resolution" "$rc"
+check_missing "file gone after delete resolution" "md.txt"
+"$MYGIT" branch -d deleter >/dev/null
+
+echo gone > gone.txt
+"$MYGIT" add gone.txt >/dev/null
+"$MYGIT" commit -m "gone arrives" >/dev/null
+"$MYGIT" checkout -b cleaner >/dev/null
+"$MYGIT" rm gone.txt >/dev/null
+"$MYGIT" commit -m "cleaner removes gone" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo other > other.txt
+"$MYGIT" add other.txt >/dev/null
+"$MYGIT" commit -m "master adds other" >/dev/null
+"$MYGIT" merge cleaner >/dev/null 2>&1; rc=$?; expect_ok "one-sided deletion merges clean" "$rc"
+check_missing "clean deletion applied by merge" "gone.txt"
+"$MYGIT" branch -d cleaner >/dev/null
+
+# ---- add/add over an empty base -----------------------------------------
+"$MYGIT" checkout -b adder >/dev/null
+echo "adder version" > new.txt
+"$MYGIT" add new.txt >/dev/null
+"$MYGIT" commit -m "adder adds new" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo "master version" > new.txt
+"$MYGIT" add new.txt >/dev/null
+"$MYGIT" commit -m "master adds new" >/dev/null
+"$MYGIT" merge adder >/dev/null 2>&1; rc=$?; expect_fail "add/add exits nonzero" "$rc"
+out=$(cat new.txt)
+check "add/add ours content" "master version" "$out"
+check "add/add theirs content" "adder version" "$out"
+echo "merged choice" > new.txt
+"$MYGIT" add new.txt >/dev/null
+"$MYGIT" commit -m "pick new.txt" >/dev/null 2>&1; rc=$?; expect_ok "add/add resolved by add" "$rc"
+"$MYGIT" branch -d adder >/dev/null
+
+# identical adds on both sides resolve without a conflict
+"$MYGIT" checkout -b twin-a >/dev/null
+echo twin > twin.txt
+"$MYGIT" add twin.txt >/dev/null
+"$MYGIT" commit -m "twin on a" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo twin > twin.txt
+"$MYGIT" add twin.txt >/dev/null
+"$MYGIT" commit -m "twin on master" >/dev/null
+"$MYGIT" merge twin-a >/dev/null 2>&1; rc=$?; expect_ok "identical adds merge clean" "$rc"
+out=$(cat twin.txt); check "identical add keeps the content" "twin" "$out"
+"$MYGIT" branch -d twin-a >/dev/null
+
+# ---- unrelated histories are refused ------------------------------------
+alien_id=$(printf 'alien-root' | sha256_stdin)
+alien_obj=$(printf 'alien content\n' | sha256_stdin)
+printf 'alien content\n' > ".mygit/objects/$alien_obj"
+printf '\n2026-01-01T00:00:00.000000\nalien history\n--FILES--\nalien.txt %s\n' "$alien_obj" > ".mygit/commits/$alien_id"
+printf '%s' "$alien_id" > .mygit/refs/heads/alien
+out=$("$MYGIT" merge alien 2>&1); check "unrelated histories refused" "unrelated histories" "$out"
+"$MYGIT" merge alien >/dev/null 2>&1; rc=$?; expect_fail "unrelated merge exits nonzero" "$rc"
+"$MYGIT" branch -D alien >/dev/null
+
+# ---- the dirty-tree guard covers merges too -----------------------------
+"$MYGIT" branch ahead >/dev/null
+"$MYGIT" checkout ahead >/dev/null
+echo "ahead advances" > guard.txt
+"$MYGIT" add guard.txt >/dev/null
+"$MYGIT" commit -m "ahead advances" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo "unsaved" >> notes.txt
+out=$("$MYGIT" merge ahead 2>&1); check "dirty tree blocks ff merge" "cannot merge" "$out"
+"$MYGIT" merge ahead >/dev/null 2>&1; rc=$?; expect_fail "dirty merge exits nonzero" "$rc"
+"$MYGIT" restore notes.txt >/dev/null
+"$MYGIT" merge ahead >/dev/null 2>&1; rc=$?; expect_ok "clean tree ff merges" "$rc"
+check_file "ff merge brought the file" "guard.txt"
+"$MYGIT" branch -d ahead >/dev/null
+
+# ---- the base finder walks through earlier merge commits ----------------
+"$MYGIT" checkout -b lane >/dev/null
+echo lane > lane.txt
+"$MYGIT" add lane.txt >/dev/null
+"$MYGIT" commit -m "lane work" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo dock > dock.txt
+"$MYGIT" add dock.txt >/dev/null
+"$MYGIT" commit -m "dock work" >/dev/null
+"$MYGIT" merge lane >/dev/null 2>&1; rc=$?; expect_ok "second three-way merge over a merge commit" "$rc"
+check_file "second merge brought lane.txt" "lane.txt"
+"$MYGIT" branch -d lane >/dev/null
 
 # ---- tags -------------------------------------------------------------
 out=$("$MYGIT" tag v0.9 2>&1); check "tag created" "Created tag 'v0.9'" "$out"
