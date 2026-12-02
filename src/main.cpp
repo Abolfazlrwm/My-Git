@@ -12,7 +12,7 @@ void print_help()
     cout << "Commands:\n";
     cout << "  init                  create an empty repository (.mygit/)\n";
     cout << "  clone <src> [dst]     copy an existing MyGit repository locally\n";
-    cout << "  add <file>...         stage one or more files\n";
+    cout << "  add <path>...         stage files; directories recurse, '.' stages all\n";
     cout << "  commit -m <message>   snapshot the staging area\n";
     cout << "  log [--oneline]       show commit history, newest first\n";
     cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
@@ -27,6 +27,7 @@ void print_help()
     cout << "  tag -d <name>         delete a tag\n";
     cout << "  cat-file <hash>       dump a raw object or commit record\n";
     cout << "  restore <file>        discard unstaged edits, back to HEAD's content\n";
+    cout << "  restore --staged <f>  unstage: index entry back to HEAD, tree untouched\n";
     cout << "  rm [--cached] <file>  remove a file, staging the deletion\n";
     cout << "  stash                 park tracked changes; pop|apply|list|drop them\n";
     cout << "  help                  show this message\n";
@@ -63,10 +64,19 @@ int main(int argc, char *argv[])
     {
         ok = git.clone_repo(argv[2], argc > 3 ? argv[3] : "");
     }
-    else if (cmd == "add" && argc > 2)
+    else if (cmd == "add")
     {
-        for (int i = 2; i < argc; ++i)
-            ok = git.add(argv[i]) && ok;
+        if (argc > 2)
+        {
+            for (int i = 2; i < argc; ++i)
+                ok = git.add(argv[i]) && ok;
+        }
+        else
+        {
+            cerr << "error: 'add' requires a file or directory;"
+                 << " 'mygit add .' stages everything." << endl;
+            ok = false;
+        }
     }
     else if (cmd == "commit" && argc > 3 && string(argv[2]) == "-m")
     {
@@ -141,10 +151,28 @@ int main(int argc, char *argv[])
     {
         ok = git.cat_file(argv[2]);
     }
-    else if (cmd == "restore" && argc > 2)
+    else if (cmd == "restore")
     {
-        for (int i = 2; i < argc; ++i)
-            ok = git.restore(argv[i]) && ok;
+        if (argc > 3 && string(argv[2]) == "--staged")
+        {
+            for (int i = 3; i < argc; ++i)
+                ok = git.unstage(argv[i]) && ok;
+        }
+        else if (argc > 2 && string(argv[2]) == "--staged")
+        {
+            cerr << "error: 'restore --staged' requires at least one file." << endl;
+            ok = false;
+        }
+        else if (argc > 2)
+        {
+            for (int i = 2; i < argc; ++i)
+                ok = git.restore(argv[i]) && ok;
+        }
+        else
+        {
+            cerr << "error: 'restore' requires a file; '--staged' unstages instead." << endl;
+            ok = false;
+        }
     }
     else if (cmd == "rm" && argc > 2)
     {

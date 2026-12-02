@@ -3,8 +3,8 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.8.0 adds local clone
-    constexpr const char *VERSION = "1.8.0";
+    // keep in sync with the release tags; v1.9.0 adds directory staging
+    constexpr const char *VERSION = "1.9.0";
 }
 
 #endif
