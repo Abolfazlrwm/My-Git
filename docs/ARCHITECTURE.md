@@ -10,14 +10,15 @@ through it. The companion documents cover the other halves of the story:
 MyGit is deliberately a *library-less* C++17 program: no libgit2, no zlib,
 no bundled dependency — the SHA-256 implementation, the diff algorithm, the
 three-way merge and the blame walk are part of the tree. Everything lives
-in nine source files and a handful of headers:
+in ten source files and a handful of headers:
 
 | File | Responsibility | ~LOC |
 | --- | --- | --- |
 | `src/main.cpp` | argv dispatch, exit codes, help text | ~215 |
 | `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~140 |
 | `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1360 |
-| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~790 |
+| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~840 |
+| `src/Revert.cpp` | the inverse-commit engine: the merge's roles remapped | ~260 |
 | `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |
 | `src/Blame.cpp` | the blame engine plus the `blame` command layer | ~320 |
 | `src/Merge.cpp` | line-level three-way merge with conflict markers | ~230 |
@@ -162,6 +163,45 @@ flowchart TD
 `checkout -b` skips the dirty-tree guard on purpose: it never touches a
 file, it only creates a ref at HEAD and re-points the symbolic HEAD, so
 unstaged edits ride along — the same trade git makes.
+
+## How revert inverts the same engine
+
+`revert` (`src/Revert.cpp`) is the three-way merge with its roles
+remapped, so no second text-merge implementation exists to drift apart:
+
+1. **Resolve** the revision through the same `resolve_target()` order
+   checkout and show use (branch, tag, commit id/prefix).
+2. **Pick the pre-image side.** A plain commit contributes its parent;
+   a merge commit refuses without `-m` and takes the chosen parent line
+   (1 or 2) — git's contract, kept.
+3. **The remapped three-way**: base = the commit being undone, ours =
+   HEAD, theirs = that commit's parent. Every path any of the three
+   snapshots mentions resolves like a merge path does: untouched-since
+   files apply the reversal (the commit's add un-adds, its deletion
+   restores), files HEAD edited independently feed the textual
+   `merging::three_way()`, and touching edits conflict with the same
+   markers — theirs labeled `parent of <hash7>`.
+4. **Verdict.** Clean reversals stage and auto-commit as
+   `Revert "<msg>"` (hook-free, single parent). Conflicted reversals
+   write the shared `conflicts` file — so `status` lists the unmerged
+   paths and `commit` refuses until every one is staged — but no
+   merge-state files: the resolution commit is an ordinary single-parent
+   one.
+
+```mermaid
+flowchart TD
+    A["revert <rev>"] --> B{"merge in progress<br/>or dirty tree?"}
+    B --"yes"--> REF["refuse, say what to do next"]
+    B --"no"--> R["resolve_target: branch, tag, hash"]
+    R --> M{"merge commit?"}
+    M --"yes, no -m"--> NOM["refuse: pass -m 1 (or -m 2)"]
+    M --"yes, -m N"--> P["parent = chosen mainline"]
+    M --"plain commit"--> P2["parent = first parent"]
+    P --> TW["per path: base=commit,<br/>ours=HEAD, theirs=parent"]
+    P2 --> TW
+    TW --"clean"--> C["auto-commit Revert <msg>"]
+    TW --"touching"--> K["markers + conflicts file,<br/>exit 1; add + commit -m resolves"]
+```
 
 ## Conventions worth keeping
 

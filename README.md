@@ -6,7 +6,7 @@ MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init` (or `clone` from an existing local repository), `add`, `commit`,
-`log`, `diff`, `status`, `branch`, `merge`, `tag`,
+`log`, `diff`, `status`, `branch`, `merge`, `revert`, `tag`,
 `checkout`, `show`, `restore`, `rm`, `stash` — including rename-aware
 three-way merges with
 git-style conflict markers when branches diverge, and git-style
@@ -16,7 +16,7 @@ commit.
 It is not a git replacement and it is not trying to be one — no network
 remotes, no packfiles (`clone` copies a repository across local paths).
 It is a from-scratch implementation of the core ideas in
-about 3,400 lines of C++17 with no external libraries, down to the SHA-256
+about 4,400 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -121,6 +121,8 @@ nothing to commit, working tree clean
 | `checkout -b <name>` | create a branch at HEAD and switch to it in one step |
 | `merge <branch>` | three-way merge when histories diverge, fast-forward otherwise; renames detected on both sides; clean results auto-commit with two parents |
 | `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
+| `revert <hash\|tag>` | commit the inverse of one change: the commit's own edits get unwound on top of the current tree through the same three-way merge; clean reversals auto-commit as `Revert "<msg>"` with a single parent |
+| `revert -m 1 <hash>` | revert a merge commit: `-m 1` (or `-m 2`) picks which parent line to keep |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
@@ -134,7 +136,12 @@ Checkout refuses to run over unstaged changes, `rm` refuses when the file
 differs from the index, `restore --staged` refuses on an unresolved merge
 conflict, merges refuse over a dirty tree, and diverged
 histories with no common ancestor are refused as unrelated — the tool
-would rather stop than quietly destroy work. `mygit stash` is the way out
+would rather stop than quietly destroy work. `revert` refuses over a
+dirty tree too, refuses to undo a merge commit without `-m`, and when its
+reversal touches an edit HEAD made afterwards it leaves the same git-style
+markers and `Unmerged paths:` section a conflicted merge does — resolved
+the same way (`add` each file, then commit; the reversal commit has a
+single parent, so there is no merge state to clean up). `mygit stash` is the way out
 of that guard: park tracked changes, merge or pull a branch, then pop the
 changes back — the pop reuses the merge engine, so a tree that moved since
 the stash auto-merges and touching edits conflict honestly. Diffs render
@@ -198,6 +205,15 @@ Everything lives inside `.mygit/`, all of it plain text:
   land as their own conflict kinds, both versions left in the tree. A
   clean merge commits itself as `Merge branch '<name>'` with two
   parents.
+- **Revert.** An inverse commit, built on the same engine with its roles
+  remapped: the base is the commit being undone, ours is HEAD, theirs is
+  that commit's parent — so exactly that commit's edits get unwound on
+  top of the current tree, never the whole file. For a merge commit,
+  `-m` picks the parent line (the other parent's contribution unwinds);
+  git's refusal without it is kept. Clean reversals auto-commit as
+  `Revert "<msg>"` (hook-free, like the merge commit); touching edits
+  leave markers and the shared conflicts file, and the resolution commit
+  is single-parent — no merge-state files involved.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
   tree stays faithful to what was actually committed. Repositories created
@@ -276,9 +292,9 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 383 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 428 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
-tag, restore, checkout, cat-file) plus the error paths (double init, missing
+revert, tag, restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
 bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
@@ -288,7 +304,11 @@ three-way merge: auto-resolved edits, conflict markers, resolution and
 abort semantics, two-parent history and the dirty-tree guard, and blame:
 merge attribution on both sides, conflict resolutions credited to the
 merge commit, older revisions by hash and tag, and the drift note
-landing on stderr only. One
+landing on stderr only, and revert: add/delete/edit reversals including
+over an independent later edit, the conflict flow through `add` + a
+single-parent `commit -m`, `-m 1`/`-m 2` on a merge commit, and every
+guard (dirty tree, bad revision, `-m` on a non-merge, the double revert
+that has nothing left to undo). One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:

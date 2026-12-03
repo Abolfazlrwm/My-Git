@@ -4,6 +4,44 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.12.0] - 2026-12-03
+
+### Added
+
+- **`revert <hash|tag>`** — the inverse-commit command, built on the
+  existing three-way merge with its roles remapped: the base is the
+  commit being undone, ours is HEAD, theirs is that commit's parent, so
+  exactly the undone commit's edits unwind on top of the current tree —
+  never the whole file. A commit that added a file un-adds it; a commit
+  that deleted a file restores it; a commit that edited a line re-winds
+  that line while HEAD's later independent edits survive the merge.
+- **`revert -m 1 <merge>`** — a merge commit refuses without `-m` and
+  takes `-m 1` or `-m 2` to pick which parent line survives, git's
+  contract kept; `-m` on a non-merge is refused as a spelling mistake.
+- **Conflicted reversals** reuse the merge's honest flow: git-style
+  markers with theirs labeled `parent of <hash7>`, the shared
+  `conflicts` file (no new on-disk format), the `Unmerged paths:`
+  section in `status` — now pointing non-merge conflicts at
+  `mygit commit -m` — and a resolution commit that is single-parent,
+  so no merge-state files are involved. `commit` now refuses on any
+  unresolved conflict, whichever flow produced it.
+- Clean reversals auto-commit as `Revert "<msg>"` (hook-free, like the
+  merge commit), print the per-file verdict (`Removed`, `Restored ... 
+  from before the commit`, `Auto-merging`), and a reversal with nothing
+  left to undo says so instead of committing an empty snapshot. Guards:
+  dirty tree, mid-merge, bad revision, unborn branch — each with an
+  actionable message.
+- `mygit help` documents both revert forms.
+
+### Tests
+
+- 45 new checks (383 → 428): add/delete/edit reversals including over
+  an independent later edit, the conflict flow through `add` and a
+  single-parent `commit -m`, `-m 1`/`-m 2` on a merge commit and `-m 3`
+  refused, reverting through a tag and a 4-char prefix, and every guard
+  (dirty tree, bad revision, `-m` on a non-merge, the double revert
+  that has nothing left to undo).
+
 ## [1.11.0] - 2026-12-03
 
 ### Added

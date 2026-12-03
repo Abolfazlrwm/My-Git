@@ -16,7 +16,7 @@ all of the code first.
 ├── index        # staging area: path -> object hash, one entry per line
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
-├── conflicts    # unmerged paths of a merge in progress: "<kind> <path>" per line
+├── conflicts    # unmerged paths of a conflicted merge or revert: "<kind> <path>" per line
 ├── stash        # parked working trees: one stash-commit id per line, newest first
 └── hooks/       # user scripts: pre-commit gates a commit, post-commit observes it
 ```
@@ -148,6 +148,21 @@ rather than guessing.
    two-parent merge commit and clears the state. `merge --abort` restores
    the pre-merge tree instead — refusing first if the tree carries
    changes unrelated to the merge, so nothing unrelated is discarded.
+
+## Revert
+
+`mygit revert <rev>` writes no new on-disk format — it is the merge
+loop with roles remapped (base = the commit being undone, ours = HEAD,
+theirs = that commit's parent), reusing `merging::three_way()` and the
+same object store. A clean reversal rewrites only the affected files,
+restages the index, and commits `Revert "<msg>"` as an ordinary
+single-parent commit; the auto-commit skips hooks like the merge commit
+does. A conflicted reversal leaves markers in the files and writes the
+shared `conflicts` file — `status` shows the same `Unmerged paths:`
+section, `add`/`rm` resolve entries, and `commit` (now guarding every
+unresolved conflict, merge or revert) refuses until the list is empty.
+For a merge commit, `-m 1` or `-m 2` picks the parent line; refusing
+without it and rejecting `-m` on a non-merge matches git.
 
 ## Stash
 
