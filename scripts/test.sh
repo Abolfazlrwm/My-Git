@@ -1371,6 +1371,137 @@ check "abort clears the collision" "nothing to commit, working tree clean" "$out
 cd ..
 cd ..
 
+# ---- revert: an inverse commit ------------------------------------------
+# a commit that adds a file un-adds it
+revert_log_before=$("$MYGIT" log --oneline | grep -c '^\* ')
+echo revert-base > revert-base.txt
+"$MYGIT" add revert-base.txt >/dev/null
+"$MYGIT" commit -m "revert base" >/dev/null
+echo fresh > fresh.txt
+"$MYGIT" add fresh.txt >/dev/null
+"$MYGIT" commit -m "fresh arrives" >/dev/null
+fresh_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" revert "$fresh_id" >/dev/null 2>&1; rc=$?; expect_ok "revert of an add exits zero" "$rc"
+check_missing "revert un-added the fresh file" "fresh.txt"
+out=$("$MYGIT" log --oneline 2>&1)
+check "revert commit names the undone change" 'Revert "fresh arrives"' "$out"
+revert_log_after=$(grep -c '^\* ' <<<"$out")
+# two ordinary commits in between, then exactly one revert commit
+check "revert adds exactly one commit" "$((revert_log_before + 3))" "$revert_log_after"
+out=$("$MYGIT" status 2>&1); check "clean revert leaves tree clean" "nothing added to commit" "$out"
+
+# a commit that deletes a file restores it
+echo victim > victim.txt
+"$MYGIT" add victim.txt >/dev/null
+"$MYGIT" commit -m "victim arrives" >/dev/null
+"$MYGIT" rm victim.txt >/dev/null
+"$MYGIT" commit -m "victim deleted" >/dev/null
+drop_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" revert "$drop_id" >/dev/null 2>&1; rc=$?; expect_ok "revert of a deletion exits zero" "$rc"
+check_file "revert restored the deleted file" "victim.txt"
+out=$(cat victim.txt); check "restored file holds its old content" "victim" "$out"
+
+# a commit that edits a file re-winds that edit; an independent edit
+# elsewhere in the file survives the three-way merge
+printf 'r1\nr2\nr3\nr4\nr5\n' > doc.txt
+"$MYGIT" add doc.txt >/dev/null
+"$MYGIT" commit -m "doc base" >/dev/null
+printf 'r1\nr2\nEDITED\nr4\nr5\n' > doc.txt
+"$MYGIT" add doc.txt >/dev/null
+"$MYGIT" commit -m "doc edited" >/dev/null
+edit_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+printf 'r1\nr2\nEDITED\nr4\nTAIL\n' > doc.txt
+"$MYGIT" add doc.txt >/dev/null
+"$MYGIT" commit -m "tail added after" >/dev/null
+"$MYGIT" revert "$edit_id" >/dev/null 2>&1; rc=$?; expect_ok "revert over an independent edit exits zero" "$rc"
+out=$(cat doc.txt)
+check "reverted edit is unwound" "r3" "$out"
+check "the later independent edit survives" "TAIL" "$out"
+markers=$(grep -c '<<<<<<<' <<<"$out"); check "clean revert left no markers" "0" "$markers"
+
+# a second revert of the same edit has nothing left to undo
+"$MYGIT" revert "$edit_id" >/dev/null 2>&1; rc=$?; expect_fail "second revert of the same edit exits nonzero" "$rc"
+
+# a touching edit turns into a real conflict, resolved like a merge's
+printf 'v1\nv2\nv3\n' > clash.txt
+"$MYGIT" add clash.txt >/dev/null
+"$MYGIT" commit -m "clash base" >/dev/null
+printf 'v1\nTHE-COMMIT\nv3\n' > clash.txt
+"$MYGIT" add clash.txt >/dev/null
+"$MYGIT" commit -m "clash edit" >/dev/null
+clash_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+printf 'v1\nHEAD-AFTER\nv3\n' > clash.txt
+"$MYGIT" add clash.txt >/dev/null
+"$MYGIT" commit -m "clash moved on" >/dev/null
+"$MYGIT" revert "$clash_id" >/dev/null 2>&1; rc=$?; expect_fail "conflicted revert exits nonzero" "$rc"
+out=$(cat clash.txt)
+check "revert conflict carries ours marker" "<<<<<<< HEAD" "$out"
+check "revert conflict names the parent side" ">>>>>>> parent of" "$out"
+check "ours content inside the conflict" "HEAD-AFTER" "$out"
+markers=$(grep -c 'THE-COMMIT' <<<"$out"); check "the commit's own line stays out" "0" "$markers"
+check "theirs is the pre-commit line" "v2" "$out"
+out=$("$MYGIT" status 2>&1)
+check "status lists the unmerged revert path" "Unmerged paths:" "$out"
+check "non-merge conflict points at commit -m" "'mygit commit -m' the result" "$out"
+"$MYGIT" commit -m "too early" >/dev/null 2>&1; rc=$?; expect_fail "commit refused mid-revert-conflict" "$rc"
+printf 'v1\nRESOLVED\nv3\n' > clash.txt
+"$MYGIT" add clash.txt >/dev/null
+"$MYGIT" commit -m "manual clash resolve" >/dev/null 2>&1; rc=$?; expect_ok "resolve commit after conflicted revert" "$rc"
+out=$("$MYGIT" show HEAD 2>&1)
+parents=$(grep -c '^parent ' <<<"$out"); check "revert resolution has a single parent" "1" "$parents"
+check_missing "resolved revert leaves no conflicts file" ".mygit/conflicts"
+
+# merge commits refuse to revert without -m; -m picks the parent line
+printf 'm1\nm2\nm3\nm4\nm5\n' > shared-rev.txt
+"$MYGIT" add shared-rev.txt >/dev/null
+"$MYGIT" commit -m "merge-rev base" >/dev/null
+"$MYGIT" checkout -b reverter >/dev/null
+printf 'm1\nm2\nFROM-SIDE\nm4\nm5\n' > shared-rev.txt
+"$MYGIT" add shared-rev.txt >/dev/null
+"$MYGIT" commit -m "side edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'm1\nm2\nm3\nm4\nFROM-MASTER\n' > shared-rev.txt
+"$MYGIT" add shared-rev.txt >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+"$MYGIT" merge reverter >/dev/null 2>&1; rc=$?; expect_ok "the merge battery's merge is clean" "$rc"
+merge_rev_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" revert "$merge_rev_id" >/dev/null 2>&1; rc=$?; expect_fail "merge revert without -m refused" "$rc"
+out=$("$MYGIT" revert "$merge_rev_id" 2>&1); check "refusal explains the -m choice" "pass -m 1 (or -m 2)" "$out"
+"$MYGIT" revert -m 1 "$merge_rev_id" >/dev/null 2>&1; rc=$?; expect_ok "revert -m 1 exits zero" "$rc"
+out=$(cat shared-rev.txt)
+check "-m 1 unwound the side line" "$(grep -c 'FROM-SIDE' <<<"$out")" "0"
+check "-m 1 keeps the master line" "FROM-MASTER" "$out"
+"$MYGIT" revert -m 2 "$merge_rev_id" >/dev/null 2>&1; rc=$?; expect_ok "revert -m 2 exits zero" "$rc"
+out=$(cat shared-rev.txt)
+check "-m 2 unwound the master line" "$(grep -c 'FROM-MASTER' <<<"$out")" "0"
+check "-m 2 keeps our middle content" "m3" "$out"
+"$MYGIT" revert -m 3 "$merge_rev_id" >/dev/null 2>&1; rc=$?; expect_fail "-m 3 is a usage error" "$rc"
+
+# the guards: dirty tree, bad revision, -m on a plain commit
+echo messy > shared-rev.txt
+"$MYGIT" revert "$merge_rev_id" >/dev/null 2>&1; rc=$?; expect_fail "revert on a dirty tree refused" "$rc"
+"$MYGIT" restore shared-rev.txt >/dev/null
+"$MYGIT" revert no-such-thing >/dev/null 2>&1; rc=$?; expect_fail "revert of a bad revision refused" "$rc"
+out=$("$MYGIT" revert no-such-thing 2>&1); check "bad revision explains itself" "bad revision" "$out"
+"$MYGIT" tag plain-tag
+"$MYGIT" revert -m 1 plain-tag >/dev/null 2>&1; rc=$?; expect_fail "-m on a non-merge refused" "$rc"
+out=$("$MYGIT" revert -m 1 plain-tag 2>&1); check "non-merge -m refusal explains" "-m makes no sense" "$out"
+
+# reverting through a tag and through a commit prefix
+echo tagged-content > tagged.txt
+"$MYGIT" add tagged.txt >/dev/null
+"$MYGIT" commit -m "tagged commit" >/dev/null
+"$MYGIT" tag rev-tag
+"$MYGIT" revert rev-tag >/dev/null 2>&1; rc=$?; expect_ok "revert via a tag exits zero" "$rc"
+check_missing "revert via tag un-added the file" "tagged.txt"
+echo pfx > pfx.txt
+"$MYGIT" add pfx.txt >/dev/null
+"$MYGIT" commit -m "prefix target" >/dev/null
+pfx_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" revert "${pfx_id:0:4}" >/dev/null 2>&1; rc=$?; expect_ok "revert accepts a commit prefix" "$rc"
+check_missing "prefix revert un-added the file" "pfx.txt"
+out=$("$MYGIT" help 2>&1); check "help documents revert" "revert <hash|tag>" "$out"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
