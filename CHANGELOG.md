@@ -4,6 +4,48 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.13.0] - 2026-12-03
+
+### Added
+
+- **`grep <pattern> [path-prefix]`** — the daily-loop question "where does
+  this string live now?" answered in one command. A literal, case-sensitive
+  fixed-string search — plain substring, never a regex, so the tool stays
+  dependency-free and the semantics predictable — over the bytes of every
+  tracked file in the working tree. The index decides what "tracked" means,
+  so ignored and untracked files are never searched; a tracked path missing
+  from disk (its deletion not staged yet) is skipped rather than searched
+  in HEAD.
+- Output in git's shape: `<path>:<line>:<text>` with 1-based line numbers,
+  one report per matching line however often the pattern repeats inside it.
+  A file holding a NUL byte anywhere counts as binary: one
+  `Binary file <path> matches` verdict instead of an opaque dump, and the
+  verdict still exits 0. The optional path prefix (`mygit grep TODO src/`)
+  narrows the walk to the paths that start with it.
+- The scriptable contract: exit 0 when anything matched, exit 1 when the
+  walk came back empty, so `mygit grep needle >/dev/null || echo missing`
+  just works. An empty pattern is refused up front — it would match every
+  line — and the refusal explains why. Colors follow the house rule: cyan
+  path, yellow line number, bold needle when stdout is a terminal, plain
+  `path:line:text` in pipes and CI logs.
+- The engine (`include/Grep.hpp`, `src/Grep.cpp`) is a pure function over
+  bytes with no callbacks to the store; the command layer is guards plus
+  the index walk. `mygit help` documents the new form, bash completion
+  lists it, and grep works before the first commit — the index alone is
+  enough.
+
+### Tests
+
+- 29 new checks (428 → 457): `path:line:text` hits with per-line numbers,
+  plain and spaced literals, mid-line substrings, the binary verdict named
+  once with its bytes hidden and a needle that exists only inside binary
+  bytes, case sensitivity, nothing-matched silence with exit 1, path
+  prefix filtering (hits inside, siblings out, no-match prefix), untracked
+  and ignored files never searched, a tracked file missing from disk
+  skipped, per-line occurrence collapsing, grep before the first commit,
+  colors off in pipes and on under `MYGIT_COLOR=always`, and every guard
+  (missing pattern, empty pattern) with help documenting the form.
+
 ## [1.12.0] - 2026-12-03
 
 ### Added

@@ -86,6 +86,23 @@ Blame reports committed content: if the file drifted on disk, a note on
 stderr says so and `diff` is the tool for it. The algorithm is in
 [INTERNALS.md](INTERNALS.md#blame).
 
+## Where does this string live? How does `grep` decide what to search?
+
+`mygit grep <pattern> [prefix]` is a literal, case-sensitive substring
+search — no regex — over the bytes of every tracked file **in the working
+tree**. "Tracked" comes from the index, so ignored and untracked files are
+never searched, and a path deleted from disk (its deletion not staged yet)
+is skipped rather than searched in HEAD. Hits print git-style, one line
+per matching line no matter how often the pattern repeats inside it:
+`path:line:text` with 1-based line numbers; a file containing a NUL byte
+counts as binary and is named once — `Binary file <path> matches` —
+instead of being dumped. The optional prefix narrows the walk to the paths
+that start with it (`mygit grep TODO src/`). The exit code is made for
+scripts: 0 when anything matched, 1 when nothing did — so `mygit grep
+needle >/dev/null || echo not found` just works. Searching committed
+revisions or the staged snapshot is future work; `blame` and `show`
+answer questions about history.
+
 ## How do I undo a commit? Does `revert` rewrite history?
 
 It never rewrites anything. `mygit revert <hash|tag>` writes a *new*
