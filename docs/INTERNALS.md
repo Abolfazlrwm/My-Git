@@ -280,6 +280,34 @@ gets a stderr note rather than polluted stdout. The engine
 commits and blobs through two callbacks, like the diffing and merging
 engines before it.
 
+## Grep
+
+`grep` answers "where does this string live now?" with a deliberately
+plain engine: a fixed-string substring match (`std::string::find`, never a
+regex) over the bytes of every tracked file. The index decides what
+"tracked" means — the walk is a `load_index()` iteration, already sorted
+by `std::map`, so ignored and untracked paths are out of the picture by
+construction and output order is stable across platforms. The working
+tree is what gets read: a path missing from disk (its deletion not staged
+yet) has no bytes to search and is skipped without a word. Lines are
+numbered exactly like the diff engine splits them: on `'\n'`, no phantom
+line after a trailing newline, a final unterminated chunk still counts,
+1-based. Every occurrence inside one line collapses to one reported line,
+so a line prints once however many times the needle repeats. A file
+holding a NUL byte anywhere counts as binary: when the bytes contain the
+needle the whole file gets a single `Binary file <path> matches` verdict
+instead of an opaque dump. The optional second argument is a literal path
+prefix — a path is searched when it starts with it, and a path shorter
+than the prefix cannot start with it. The exit code is the contract for
+scripts: 0 when anything matched (a binary verdict counts), 1 when the
+walk came back empty; an empty pattern is refused before the walk, since
+it would match every line. Colors follow the house rule — cyan path,
+yellow line number, bold needle when stdout is a terminal, plain
+`path:line:text` in pipes — so the uncolored shape stays
+machine-readable. The engine (`include/Grep.hpp`, `src/Grep.cpp`) needs
+no callbacks: it is a pure function over bytes, and the command layer is
+guards plus the index walk.
+
 ## Hooks
 
 `init` creates an empty `hooks/` directory. When `.mygit/hooks/pre-commit`

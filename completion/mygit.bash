@@ -5,7 +5,7 @@ _mygit()
 {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cmds="init add commit log diff blame show status branch checkout merge revert tag cat-file restore rm help version"
+    local cmds="init add commit log diff blame grep show status branch checkout merge revert tag cat-file restore rm help version"
 
     # refs read straight from the store, so completion works in any repo
     local branches="" tags=""

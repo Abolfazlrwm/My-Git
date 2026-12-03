@@ -123,6 +123,7 @@ nothing to commit, working tree clean
 | `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
 | `revert <hash\|tag>` | commit the inverse of one change: the commit's own edits get unwound on top of the current tree through the same three-way merge; clean reversals auto-commit as `Revert "<msg>"` with a single parent |
 | `revert -m 1 <hash>` | revert a merge commit: `-m 1` (or `-m 2`) picks which parent line to keep |
+| `grep <pattern> [prefix]` | literal substring search over every tracked file in the working tree; hits print as `path:line:text`, a binary file is named once, and nothing found exits 1 |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
@@ -152,7 +153,11 @@ and it reads merges the way the merge engine built them: a branch's edits
 keep that branch's commits as their authors, untouched lines stay with
 their original commit, and only conflict resolutions credit the merge
 itself; an optional branch, tag or commit blames history as it stood
-there. Merging diverged branches
+there. `grep <pattern>` walks the index, so ignored and untracked bytes are
+never searched, prints every hit as `path:line:text` (path in cyan, the line
+number in yellow, the match itself bold — off in pipes like every color
+here), names a binary file once instead of dumping it, and exits 1 when
+nothing matched so scripts can branch on it. Merging diverged branches
 leaves `<<<<<<< HEAD ... ======= ... >>>>>>> branch` markers around each
 conflicting cluster, an `Unmerged paths:` section in `status`, and a
 nonzero exit until every path is staged with `add` (or removed with `rm`);
@@ -264,10 +269,13 @@ Saying this up front, since it is a learning project:
   that wrote the copy, and past the same size ceiling diff uses, a
   parent edge degrades to "this commit rewrote the file".
 
+- `grep` searches the tracked working tree, through the index: committed
+  revisions and the staged snapshot are out of reach, and a tracked file
+  missing from disk is skipped rather than searched in HEAD.
+
 Things I'd like to get to eventually live in the
 [open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the
-shortlist currently has a `grep` over tracked files and copy detection
-in blame.
+shortlist currently has copy detection in blame.
 
 ## Documentation
 
@@ -292,9 +300,9 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 428 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 457 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
-revert, tag, restore, checkout, cat-file) plus the error paths (double init, missing
+revert, grep, tag, restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
 bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
@@ -308,7 +316,11 @@ landing on stderr only, and revert: add/delete/edit reversals including
 over an independent later edit, the conflict flow through `add` + a
 single-parent `commit -m`, `-m 1`/`-m 2` on a merge commit, and every
 guard (dirty tree, bad revision, `-m` on a non-merge, the double revert
-that has nothing left to undo). One
+that has nothing left to undo), and grep: `path:line:text` hits with
+per-line numbers, spaced and mid-line literals, the binary verdict named
+once with its bytes hidden, path-prefix filtering, untracked, ignored and
+disk-missing files never searched, pre-commit searching, both exit codes
+and every guard. One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:
