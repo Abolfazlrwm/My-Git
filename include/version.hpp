@@ -3,8 +3,8 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.11.0 adds rename-aware merge
-    constexpr const char *VERSION = "1.11.0";
+    // keep in sync with the release tags; v1.12.0 adds the revert command
+    constexpr const char *VERSION = "1.12.0";
 }
 
 #endif

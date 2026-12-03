@@ -86,6 +86,24 @@ Blame reports committed content: if the file drifted on disk, a note on
 stderr says so and `diff` is the tool for it. The algorithm is in
 [INTERNALS.md](INTERNALS.md#blame).
 
+## How do I undo a commit? Does `revert` rewrite history?
+
+It never rewrites anything. `mygit revert <hash|tag>` writes a *new*
+commit whose content undoes the target: the three-way merge runs with
+the target as base, HEAD as ours and the target's parent as theirs, so
+exactly that commit's edits get unwound on top of whatever the tree
+looks like now — including your later independent edits, which survive.
+Add a commit, revert it and the file disappears; delete a file in one
+commit, revert that and it comes back; if HEAD modified the same lines
+afterwards, the same `<<<<<<<` markers and `Unmerged paths:` section a
+conflicted merge shows appear, resolved with `add` and then `commit -m`
+(the reversal commit has a single parent, so no merge state is kept).
+Merge commits refuse without `-m 1`/`-m 2`, exactly like git: undoing a
+merge is ambiguous without saying which parent line survives. The
+dangerous alternative — rewriting the past — is deliberately absent:
+history stays append-only, so a revert is always safe to share. The
+engine mapping is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Why does `branch -d` refuse on some branches?
 
 `-d` only deletes work that is reachable from your current HEAD, so a
