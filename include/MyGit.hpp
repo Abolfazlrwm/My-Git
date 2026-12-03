@@ -55,6 +55,12 @@ public:
     // side of a merge commit to unwind (1 or 2); 0 = no -m given
     bool revert(const std::string &name, int mainline = 0);
 
+    // 'grep': literal fixed-string search over the tracked working tree;
+    // engine lives in src/Grep.cpp. The optional prefix narrows the walk
+    // to the paths that start with it. Returns whether anything matched
+    // so scripts can branch on the exit code
+    bool grep(const std::string &pattern, const std::string &prefix = "");
+
     bool create_tag(const std::string &name, const std::string &hash);
     bool list_tags();
     bool delete_tag(const std::string &name);
