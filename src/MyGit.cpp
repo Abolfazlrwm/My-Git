@@ -916,9 +916,9 @@ bool MyGit::status()
             // kind names which side deleted, when that is the conflict
             const string &kind = item.first;
             string label = "both modified: ";
-            if (kind == "delete-modify")
+            if (kind == "delete-modify" || kind == "rename-delete")
                 label = "deleted by them: ";
-            else if (kind == "modify-delete")
+            else if (kind == "modify-delete" || kind == "delete-rename")
                 label = "deleted by us:   ";
             cout << "  " << label
                  << term::red() << item.second << term::reset() << endl;

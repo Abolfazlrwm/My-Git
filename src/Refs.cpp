@@ -3,6 +3,7 @@
 // code in MyGit.cpp.
 #include "MyGit.hpp"
 #include "Merge.hpp"
+#include "Renames.hpp"
 #include "Term.hpp"
 
 #include <iostream>
@@ -361,12 +362,214 @@ bool MyGit::merge(const string &name)
         return read_file(objects_dir + "/" + tree.at(path));
     };
 
+    // ---- rename detection -------------------------------------------
+    // A rename shows up as "old path vanished, new path appeared" on one
+    // side. Each side is checked on its own: the base paths that side
+    // deleted pair against the paths that side added. Only candidate
+    // contents are materialized, so a merge with no renames costs nothing
+    // beyond two set walks.
+    auto detect_side = [&](const map<string, string> &base_files,
+                           const map<string, string> &side_files)
+    {
+        vector<pair<string, string>> removed, added;
+        for (const auto &item : base_files)
+            if (!side_files.count(item.first))
+                removed.push_back({item.first, object_of(base_files, item.first)});
+        for (const auto &item : side_files)
+            if (!base_files.count(item.first))
+                added.push_back({item.first, object_of(side_files, item.first)});
+        return renaming::detect(removed, added);
+    };
+
+    map<string, string> renamed_ours;   // old path -> new path, per side
+    map<string, string> renamed_theirs;
+    // a pairing is only valid when the other side does not carry BOTH
+    // names itself: if they kept the old path and also hold the new one,
+    // the new name is their own independent add, and merging through the
+    // rename would silently swallow their copy - that case falls back to
+    // the plain per-path handling below. When they renamed the old path
+    // away (both sides landing on one new name included), the pair is the
+    // honest read and the merge follows it.
+    for (const renaming::Pair &p :
+         detect_side(base_c.files, ours_c.files))
+        if (!(theirs_c.files.count(p.from) && theirs_c.files.count(p.to)))
+            renamed_ours[p.from] = p.to;
+    for (const renaming::Pair &p :
+         detect_side(base_c.files, theirs_c.files))
+        if (!(ours_c.files.count(p.from) && ours_c.files.count(p.to)))
+            renamed_theirs[p.from] = p.to;
+
+    // every path the rename logic consumes: the old names and their targets
+    set<string> consumed;
+    for (const auto &item : renamed_ours)
+    {
+        consumed.insert(item.first);
+        consumed.insert(item.second);
+    }
+    for (const auto &item : renamed_theirs)
+    {
+        consumed.insert(item.first);
+        consumed.insert(item.second);
+    }
+
     map<string, string> merged_index;
     vector<pair<string, string>> conflicts; // kind, path
     vector<string> auto_merged;
 
+    // ---- resolve the renamed files ----------------------------------
+    // renamed_olds is a sorted set, so the output stays deterministic
+    set<string> renamed_olds;
+    for (const auto &item : renamed_ours)
+        renamed_olds.insert(item.first);
+    for (const auto &item : renamed_theirs)
+        renamed_olds.insert(item.first);
+
+    for (const string &old_path : renamed_olds)
+    {
+        const bool by_ours = renamed_ours.count(old_path) > 0;
+        const bool by_theirs = renamed_theirs.count(old_path) > 0;
+        const string base_text = object_of(base_c.files, old_path);
+
+        if (by_ours && by_theirs)
+        {
+            const string &qo = renamed_ours.at(old_path);
+            const string &qt = renamed_theirs.at(old_path);
+            if (qo == qt)
+            {
+                // both sides landed on the same new name: one file, its
+                // edits merge against the old path's base content
+                const string ours_text = object_of(ours_c.files, qo);
+                const string theirs_text = object_of(theirs_c.files, qt);
+                if (ours_text == theirs_text)
+                {
+                    merged_index[qo] = ours_c.files.at(qo); // identical edits
+                    continue;
+                }
+                merging::MergeResult m = merging::three_way(
+                    base_text, ours_text, theirs_text, "HEAD", name);
+                write_file(qo, m.text);
+                const string mh = hash_content(m.text);
+                write_file(objects_dir + "/" + mh, m.text);
+                merged_index[qo] = mh;
+                if (m.clean)
+                    auto_merged.push_back(qo);
+                else
+                    conflicts.push_back({"content", qo});
+            }
+            else
+            {
+                // rename/rename: two names, no honest way to pick one -
+                // both versions stay in the tree and in the index, so
+                // 'status' lists them and an abort knows to remove the
+                // one that is not HEAD's
+                write_file(qt, object_of(theirs_c.files, qt));
+                merged_index[qo] = ours_c.files.at(qo);
+                merged_index[qt] = theirs_c.files.at(qt);
+                conflicts.push_back({"rename-rename", qo});
+                conflicts.push_back({"rename-rename", qt});
+                cout << term::red()
+                     << "CONFLICT (rename/rename): " << old_path
+                     << " renamed to " << qo << " in HEAD and " << qt
+                     << " in " << name << " respectively."
+                     << " Both versions left in the tree."
+                     << term::reset() << endl;
+            }
+            continue;
+        }
+
+        if (by_ours)
+        {
+            const string &q = renamed_ours.at(old_path);
+            if (theirs_c.files.count(old_path))
+            {
+                const string theirs_text = object_of(theirs_c.files, old_path);
+                if (theirs_text == base_text)
+                {
+                    // they never touched it: the rename stands silently
+                    merged_index[q] = ours_c.files.at(q);
+                    continue;
+                }
+                // they edited the old path, we moved the file: their edit
+                // follows the rename and merges into the new name
+                const string ours_text = object_of(ours_c.files, q);
+                merging::MergeResult m = merging::three_way(
+                    base_text, ours_text, theirs_text, "HEAD", name);
+                write_file(q, m.text);
+                const string mh = hash_content(m.text);
+                write_file(objects_dir + "/" + mh, m.text);
+                merged_index[q] = mh;
+                if (m.clean)
+                    auto_merged.push_back(q);
+                else
+                    conflicts.push_back({"content", q});
+            }
+            else
+            {
+                // they deleted the old path while we renamed it: keep our
+                // renamed file and let the user decide
+                merged_index[q] = ours_c.files.at(q);
+                conflicts.push_back({"rename-delete", q});
+                cout << term::red()
+                     << "CONFLICT (rename/delete): " << old_path
+                     << " renamed to " << q << " in HEAD, but deleted in "
+                     << name << ". Version HEAD left in the tree at " << q
+                     << "." << term::reset() << endl;
+            }
+            continue;
+        }
+
+        // theirs renamed, ours did not
+        const string &q = renamed_theirs.at(old_path);
+        if (ours_c.files.count(old_path))
+        {
+            const string ours_text = object_of(ours_c.files, old_path);
+            const string theirs_text = object_of(theirs_c.files, q);
+            if (ours_text == base_text)
+            {
+                // we never touched it: take their rename silently, the old
+                // name leaves the tree
+                write_file(q, theirs_text);
+                error_code ec;
+                fs::remove(old_path, ec);
+                merged_index[q] = theirs_c.files.at(q);
+                continue;
+            }
+            // we edited the old path, they moved the file: our edit merges
+            // into the new name
+            merging::MergeResult m = merging::three_way(
+                base_text, ours_text, theirs_text, "HEAD", name);
+            write_file(q, m.text);
+            error_code ec;
+            fs::remove(old_path, ec);
+            const string mh = hash_content(m.text);
+            write_file(objects_dir + "/" + mh, m.text);
+            merged_index[q] = mh;
+            if (m.clean)
+                auto_merged.push_back(q);
+            else
+                conflicts.push_back({"content", q});
+        }
+        else
+        {
+            // we deleted the old path while they renamed it: their renamed
+            // file lands in the tree and the user decides
+            const string theirs_text = object_of(theirs_c.files, q);
+            write_file(q, theirs_text);
+            merged_index[q] = theirs_c.files.at(q);
+            conflicts.push_back({"delete-rename", q});
+            cout << term::red()
+                 << "CONFLICT (rename/delete): " << old_path
+                 << " renamed to " << q << " in " << name
+                 << ", but deleted in HEAD. Version " << name
+                 << " left in the tree at " << q << "."
+                 << term::reset() << endl;
+        }
+    }
+
     for (const string &path : paths)
     {
+        if (consumed.count(path))
+            continue; // already resolved through its rename
         const bool has_b = base_c.files.count(path) > 0;
         const bool has_o = ours_c.files.count(path) > 0;
         const bool has_t = theirs_c.files.count(path) > 0;
@@ -442,6 +645,8 @@ bool MyGit::merge(const string &name)
         cout << "Auto-merging " << path << endl;
     for (const auto &item : conflicts)
     {
+        // rename kinds printed their CONFLICT lines where the old and new
+        // names were both at hand; the kinds below are all that remain
         if (item.first == "content")
             cout << term::red() << "CONFLICT (content): Merge conflict in "
                  << item.second << term::reset() << endl;
@@ -451,7 +656,7 @@ bool MyGit::merge(const string &name)
                  << " deleted in HEAD and modified in " << name
                  << ". Version " << name << " left in the tree."
                  << term::reset() << endl;
-        else
+        else if (item.first == "delete-modify")
             cout << term::red()
                  << "CONFLICT (modify/delete): " << item.second
                  << " modified in HEAD and deleted in " << name
