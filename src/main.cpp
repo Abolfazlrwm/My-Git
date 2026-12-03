@@ -26,6 +26,7 @@ void print_help()
     cout << "  merge --abort         back out of a conflicted merge\n";
     cout << "  revert <hash|tag>     inverse commit that undoes one change\n";
     cout << "  revert -m 1 <hash>    revert one parent line of a merge commit\n";
+    cout << "  grep <pattern> [pre]  literal search over tracked files, path:line:text\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
     cout << "  tag -d <name>         delete a tag\n";
     cout << "  cat-file <hash>       dump a raw object or commit record\n";
@@ -169,6 +170,17 @@ int main(int argc, char *argv[])
         }
         else
             ok = git.revert(target, mainline);
+    }
+    else if (cmd == "grep")
+    {
+        if (argc > 2)
+            ok = git.grep(argv[2], argc > 3 ? argv[3] : "");
+        else
+        {
+            cerr << "error: 'grep' needs a pattern; "
+                 << "usage 'mygit grep <pattern> [path-prefix]'." << endl;
+            ok = false;
+        }
     }
     else if (cmd == "tag")
     {
