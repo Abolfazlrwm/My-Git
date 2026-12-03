@@ -90,7 +90,19 @@ Diverged histories take the three-way path:
    walking every parent edge from one tip into a set and walking from the
    other until the first hit. Histories with no common commit at all are
    refused as unrelated — there is no honest merge base to invent.
-2. **Per-path resolution** over base/ours/theirs snapshots, comparing
+2. **Rename detection.** Before any path is resolved, each side is
+   checked for renames: the base paths that side deleted pair against
+   the paths that side added, scored with git's similarity idea —
+   `200 * common / (lines_a + lines_b)` over the line-level LCS,
+   identical contents a flat 100, threshold 50 (git's default) — and
+   paired one-to-one, strongest candidate first, ties by name. The
+   engine (`src/Renames.cpp`) is store-agnostic: two candidate lists
+   in, rename pairs out. Past the same 16M-cell ceiling diff uses, only
+   exact copies pair. A pair is dropped when the other side still holds
+   both the old and the new name — that is the other side's own
+   independent add, and merging through the rename would swallow its
+   copy; the case falls back to the plain per-path conflict instead.
+3. **Per-path resolution** over base/ours/theirs snapshots, comparing
    object hashes first (equal hashes mean equal bytes):
    - ours == theirs, or theirs == base, or ours == base → the surviving
      side wins;
@@ -99,7 +111,16 @@ Diverged histories take the three-way path:
      (`deleted by us` / `deleted by them`);
    - both sides edited differently → line-level three-way merge
      (`src/Merge.cpp`), built on the same LCS engine as `diff`.
-3. **The textual merge.** Each side's diff is cut into edit regions
+
+   Renamed paths skip this loop and resolve through their pair:
+   the other side's edit follows the rename — a full three-way merge
+   against the old path's base content, written to the new name, silent
+   when only one side really touched the file. Both sides renaming to
+   the same new name is just that merge; to different names is a
+   `rename/rename` conflict with both versions left in the tree and in
+   the index; a rename against a deletion of the old name is a
+   `rename/delete` conflict, the surviving version left in the tree.
+4. **The textual merge.** Each side's diff is cut into edit regions
    (hunk context stripped, runs of unchanged lines split regions apart).
    Regions that do not touch apply cleanly — edits separated by at least
    one unchanged base line never conflict. Touching regions become one
@@ -118,7 +139,7 @@ empty base has two insertions at the same point, so it always conflicts.
 Past the diff's cell budget the tool hands back a whole-file conflict
 rather than guessing.
 
-4. **Verdict.** A clean merge stages the result and commits it right
+5. **Verdict.** A clean merge stages the result and commits it right
    away as `Merge branch '<branch>'` with both parents. A conflicted
    merge writes `MERGE_HEAD` (the target tip) and `conflicts` (one
    `<kind> <path>` per line), leaves conflicted files with markers on

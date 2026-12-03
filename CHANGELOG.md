@@ -4,6 +4,49 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.11.0] - 2026-12-03
+
+### Added
+
+- **Rename-aware merge** — a file renamed on one side of a diverged merge
+  while the other side keeps editing it now merges instead of reporting a
+  phantom delete/add conflict. Detection runs per side before the
+  per-path loop: the base paths that side deleted pair against the paths
+  that side added, scored with git's similarity idea (`200 * common /
+  (lines_a + lines_b)` over the line-level LCS, identical contents a
+  flat 100, threshold 50 — git's default) and paired one-to-one,
+  strongest candidate first. The other side's edit then follows the
+  rename: the new name receives a full three-way merge against the old
+  path's base content — silently when only one side really touched the
+  file, announced with `Auto-merging` when both did.
+- The detector is its own store-agnostic engine (`include/Renames.hpp`,
+  `src/Renames.cpp`), the same split as the diffing, merging and
+  blaming engines: two candidate lists in, rename pairs out. Past the
+  same 16M-cell ceiling diff uses, only exact copies pair — big files
+  degrade to "not a rename" instead of a wild guess.
+- Honest corners: a target the other side still holds under both names
+  (their own independent add) never pairs — that case falls back to the
+  plain add/add conflict instead of swallowing their copy. Both sides
+  renaming one file to the same new name merges cleanly; to different
+  names is a `CONFLICT (rename/rename)` with both versions left in the
+  tree and in the index; a rename against a deletion of the old name is
+  a `CONFLICT (rename/delete)`, the surviving version left in the tree.
+
+### Changed
+
+- `status` labels the two new unmerged kinds on the renamed path
+  (`deleted by us:` / `deleted by them:`). A pure one-sided rename stays
+  silent in merge output, like git.
+
+### Tests
+
+- 42 new checks (341 → 383): rename with edits on both sides, the
+  silent one-sided rename, rename/rename with both names on disk and an
+  abort that removes theirs, rename/delete in both directions with the
+  resolution recording a two-parent commit, same-target renames merging
+  clean, a rewrite past the similarity bar keeping the old conflict, and
+  the independent-add collision refusing to pair.
+
 ## [1.10.0] - 2026-12-03
 
 ### Added

@@ -17,10 +17,11 @@ in nine source files and a handful of headers:
 | `src/main.cpp` | argv dispatch, exit codes, help text | ~215 |
 | `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~140 |
 | `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1360 |
-| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~635 |
+| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~790 |
 | `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |
 | `src/Blame.cpp` | the blame engine plus the `blame` command layer | ~320 |
 | `src/Merge.cpp` | line-level three-way merge with conflict markers | ~230 |
+| `src/Renames.cpp` | rename detection: 50% line similarity, one-to-one greedy pairing | ~110 |
 | `src/Diff.cpp` | LCS line diff with git-style `@@` hunks, used by `diff`, merge and blame | ~240 |
 | `src/SHA256.cpp` | FIPS 180-4 hash, hand-rolled | ~100 |
 | `include/Term.hpp` | ANSI colors, TTY detection, `MYGIT_COLOR` override | ~50 |
@@ -120,15 +121,23 @@ flowchart LR
 `merge` reuses the same safety rails and adds its own: every merge —
 fast-forward included — refuses over a dirty tree, `checkout` refuses
 while a merge is in progress, and `merge --abort` refuses to discard
-changes unrelated to the merge. The merge itself has three stages, each
+changes unrelated to the merge. The merge itself has four stages, each
 with its own seam:
 
 1. **Base finding** (`merge_base()`): collect everything reachable from
    one tip, walk from the other; the first common commit is the base.
    Unrelated histories (empty base) are refused, not guessed.
-2. **Per-path resolution** (`merge()` in `Refs.cpp`): hash equality
-   answers most paths; survivors feed the index directly.
-3. **The textual merge** (`merging::three_way()` in `Merge.cpp`): each
+2. **Rename detection** (`renaming::detect()` in `Renames.cpp`): per
+   side, the base paths that side deleted pair against the paths that
+   side added at 50% line similarity, one-to-one, strongest first. A
+   pair is dropped when the other side still holds both names — that is
+   an independent add, and merging through it could swallow content.
+   This layer is pure — two candidate lists in, rename pairs out.
+3. **Per-path resolution** (`merge()` in `Refs.cpp`): hash equality
+   answers most paths; survivors feed the index directly. Renamed paths
+   resolve through their pair instead: the other side's edit merges
+   into the new name against the old path's base content.
+4. **The textual merge** (`merging::three_way()` in `Merge.cpp`): each
    side's diff is cut into edit regions, separated regions apply cleanly,
    touching regions become conflict clusters with git-style markers.
    This layer is pure — it takes three texts and returns one, which is
@@ -141,7 +150,8 @@ flowchart TD
     B --"HEAD reachable"--> FF["fast-forward:<br/>restore_tree + move ref"]
     B --"diverged"--> BASE["merge_base over<br/>the parent graph"]
     BASE --"empty"--> UNREL["refuse: unrelated histories"]
-    BASE --"found"--> PERPATH["per path: base vs ours vs theirs"]
+    BASE --"found"--> REN["renaming::detect<br/>(Renames.cpp)"]
+    REN --> PERPATH["per path: base vs ours vs theirs"]
     PERPATH --"hash resolvable"--> STAGE["stage result"]
     PERPATH --"both edited"--> TW["merging::three_way"]
     TW --"clean"--> STAGE

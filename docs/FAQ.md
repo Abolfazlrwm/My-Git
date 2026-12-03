@@ -62,8 +62,12 @@ one another produce git-style conflict markers
 (`<<<<<<< HEAD ... ======= ... >>>>>>> branch`), a nonzero exit, and an
 `Unmerged paths:` section in `status`. You edit the file, `mygit add` it,
 and `mygit commit` records the two-parent merge commit — or
-`mygit merge --abort` puts the tree back the way it was. Known limits,
-stated up front: no rename detection, edits with no unchanged line
+`mygit merge --abort` puts the tree back the way it was. A file renamed on
+one side is detected as a rename (50% line similarity, like git's default)
+and the other side's edit follows it into the new name. Known limits,
+stated up front: rename detection is deliberately small (one rename per
+side, and a target the other side still holds under both names falls back
+to a plain conflict), edits with no unchanged line
 between them conflict, add/add over an empty base always conflicts, and
 histories with no common ancestor are refused as unrelated. The exact
 algorithms are in [INTERNALS.md](INTERNALS.md#merge).
