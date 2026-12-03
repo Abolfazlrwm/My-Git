@@ -1502,6 +1502,98 @@ pfx_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
 check_missing "prefix revert un-added the file" "pfx.txt"
 out=$("$MYGIT" help 2>&1); check "help documents revert" "revert <hash|tag>" "$out"
 
+# ---- grep: literal search over tracked files ---------------------------
+# the index decides what is searched, so untracked and ignored bytes are
+# out of the picture by construction; the working tree is what gets read
+mkdir -p grepdir/nested
+printf 'needle-A on line one\nplain middle line\nneedle-A again\n' > grepdir/a.txt
+printf 'needle-B lives here\n' > grepdir/nested/b.txt
+printf 'needle-A\x00binary tail bytes\n' > grepdir/c.bin
+"$MYGIT" add grepdir >/dev/null
+
+out=$("$MYGIT" grep needle-A); rc=$?
+expect_ok "grep with a match exits zero" "$rc"
+check "grep reports path:line:text" "grepdir/a.txt:1:needle-A on line one" "$out"
+check "each hit carries its own line number" "grepdir/a.txt:3:needle-A again" "$out"
+out=$("$MYGIT" grep "plain middle")
+check "a plain substring matches mid-line" "grepdir/a.txt:2:plain middle line" "$out"
+out=$("$MYGIT" grep "line one")
+check "a pattern with spaces matches literally" "grepdir/a.txt:1:needle-A on line one" "$out"
+out=$("$MYGIT" grep needle-A)
+check "a binary file is named once, not dumped" "Binary file grepdir/c.bin matches" "$out"
+out=$(grep -c "binary tail bytes" <<<"$out")
+check "binary bytes stay hidden" "0" "$out"
+out=$("$MYGIT" grep "binary tail")
+check "a needle only inside binary bytes gets the verdict" "Binary file grepdir/c.bin matches" "$out"
+"$MYGIT" grep needle-A >/dev/null 2>&1; rc=$?
+expect_ok "a binary verdict still counts as found" "$rc"
+check_empty "grep prints nothing when nothing matches" "$("$MYGIT" grep zebra-needle)"
+"$MYGIT" grep zebra-needle >/dev/null 2>&1; rc=$?
+expect_fail "grep with no match exits one" "$rc"
+out=$("$MYGIT" grep NEEDLE-A)
+check_empty "grep is case-sensitive" "$out"
+
+# the prefix narrows the walk to the paths that start with it
+out=$("$MYGIT" grep needle-B grepdir/nested/)
+check "a path prefix filters the walk" "grepdir/nested/b.txt:1:needle-B lives here" "$out"
+out=$(grep -c "grepdir/a.txt" <<<"$out")
+check "the prefix keeps sibling paths out" "0" "$out"
+check_empty "a prefix that matches nothing prints nothing" "$("$MYGIT" grep needle-A no-such/)"
+"$MYGIT" grep needle-A no-such/ >/dev/null 2>&1; rc=$?
+expect_fail "a prefix that matches nothing exits one" "$rc"
+
+# untracked and ignored bytes never enter the walk
+printf 'UNTRACKED-NEEDLE\n' > stray-grep.txt
+echo "*.ign" >> .mygitignore
+printf 'IGNORED-NEEDLE\n' > skipme.ign
+check_empty "untracked files are never searched" "$("$MYGIT" grep UNTRACKED-NEEDLE)"
+check_empty "ignored files are never searched" "$("$MYGIT" grep IGNORED-NEEDLE)"
+
+# a tracked path missing from disk has nothing to read
+printf 'GHOST-NEEDLE\n' > ghosted.txt
+"$MYGIT" add ghosted.txt >/dev/null
+rm ghosted.txt
+check_empty "a tracked file missing from disk is skipped" "$("$MYGIT" grep GHOST-NEEDLE)"
+"$MYGIT" grep GHOST-NEEDLE >/dev/null 2>&1; rc=$?
+expect_fail "the skipped file leaves an empty result, exit one" "$rc"
+"$MYGIT" rm --cached ghosted.txt >/dev/null
+
+# repeated occurrences on one line collapse to a single report
+printf 'twice twice twice\n' > echoer.txt
+"$MYGIT" add echoer.txt >/dev/null
+out=$("$MYGIT" grep twice)
+check "every occurrence on a line is one reported line" "echoer.txt:1:twice twice twice" "$out"
+
+# grep reads the index, not the commit chain: it works pre-commit
+mkdir -p grep-fresh && cd grep-fresh
+"$MYGIT" init >/dev/null
+printf 'FRESH-NEEDLE here\n' > fresh.txt
+"$MYGIT" add fresh.txt >/dev/null
+out=$("$MYGIT" grep FRESH-NEEDLE)
+check "grep works before the first commit" "fresh.txt:1:FRESH-NEEDLE here" "$out"
+cd ..
+
+# colors stay off in pipes and come back when forced on
+out=$("$MYGIT" grep needle-A)
+out=$(grep -c $'\033' <<<"$out")
+check "colors stay off when stdout is a pipe" "0" "$out"
+out=$(MYGIT_COLOR=always "$MYGIT" grep needle-A)
+check "colors come back when forced on" $'\033[36m' "$out"
+
+# guards
+"$MYGIT" grep >/dev/null 2>&1; rc=$?
+expect_fail "grep without a pattern is a usage error" "$rc"
+out=$("$MYGIT" grep 2>&1)
+check "the missing-pattern error explains usage" "usage 'mygit grep <pattern> [path-prefix]'" "$out"
+"$MYGIT" grep "" >/dev/null 2>&1; rc=$?
+expect_fail "an empty pattern is refused" "$rc"
+out=$("$MYGIT" grep "" 2>&1)
+check "the empty-pattern refusal explains itself" "empty pattern" "$out"
+
+# settle the index so the batteries below start from a clean tree
+"$MYGIT" commit -m "grep battery" >/dev/null
+out=$("$MYGIT" help 2>&1); check "help documents grep" "grep <pattern>" "$out"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
