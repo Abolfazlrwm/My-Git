@@ -5,7 +5,7 @@ _mygit()
 {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cmds="init add commit log diff blame show status branch checkout merge tag cat-file restore rm help version"
+    local cmds="init add commit log diff blame show status branch checkout merge revert tag cat-file restore rm help version"
 
     # refs read straight from the store, so completion works in any repo
     local branches="" tags=""
@@ -35,6 +35,13 @@ _mygit()
             return ;;
         merge)
             COMPREPLY=($(compgen -W "--abort $branches" -- "$cur")); return ;;
+        revert)
+            if [[ "${COMP_WORDS[COMP_CWORD-2]}" == "-m" ]]; then
+                COMPREPLY=($(compgen -W "1 2" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "-m $tags $branches" -- "$cur"))
+            fi
+            return ;;
     esac
 
     COMPREPLY=($(compgen -W "$cmds" -- "$cur"))

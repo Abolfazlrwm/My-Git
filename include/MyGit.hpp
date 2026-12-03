@@ -50,6 +50,10 @@ public:
     bool delete_branch(const std::string &name, bool force);
     bool merge(const std::string &name);
     bool merge_abort();
+    // 'revert': an inverse commit that undoes one change; engine lives in
+    // src/Revert.cpp on top of the three-way merge. mainline picks which
+    // side of a merge commit to unwind (1 or 2); 0 = no -m given
+    bool revert(const std::string &name, int mainline = 0);
 
     bool create_tag(const std::string &name, const std::string &hash);
     bool list_tags();
