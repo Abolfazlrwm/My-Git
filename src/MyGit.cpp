@@ -355,7 +355,10 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
            (second_parent.back() == '\n' || second_parent.back() == '\r'))
         second_parent.pop_back();
 
-    if (concluding && !load_conflicts().empty())
+    // unresolved conflicts block the commit whichever flow produced them:
+    // a merge (tracked by MERGE_HEAD) or a conflicted revert (no merge
+    // state, only the conflicts file)
+    if (!load_conflicts().empty())
     {
         cerr << "error: unresolved conflicts remain; 'mygit status' lists them - "
              << "resolve each file, 'mygit add' it, then commit." << endl;
@@ -923,7 +926,13 @@ bool MyGit::status()
             cout << "  " << label
                  << term::red() << item.second << term::reset() << endl;
         }
-        cout << "fix conflicts, 'mygit add' each resolved file, then commit" << endl;
+        // a merge concludes with a two-parent commit on a plain 'mygit
+        // commit'; a conflicted revert is single-parent, so it needs -m
+        cout << (merge_in_progress()
+                     ? "fix conflicts, 'mygit add' each resolved file, then commit"
+                     : "fix conflicts, 'mygit add' each resolved file, "
+                       "then 'mygit commit -m' the result")
+             << endl;
         return true;
     }
 
