@@ -1154,6 +1154,223 @@ check "stdout stays clean of notes" "0" "$(grep -c 'differs on disk' <<<"$out")"
 check "drift does not change attribution" "$c2" "$(sed -n '2p' <<<"$out")"
 "$MYGIT" restore story.txt >/dev/null
 
+# ---- rename-aware merge ------------------------------------------------
+# a file renamed on one side while the other side keeps working: the
+# detector pairs vanished/appeared paths (git's 50% similarity idea) and
+# the edits follow the rename instead of a phantom delete plus add
+mkdir rename-lab && cd rename-lab || exit 1
+
+# 1) ours renames and edits the top, theirs edits the bottom of the old name
+mkdir ren-edit && cd ren-edit || exit 1
+"$MYGIT" init >/dev/null
+printf 'alpha\nbeta\ngamma\ndelta\nepsilon\n' > story.txt
+"$MYGIT" add story.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b side >/dev/null
+"$MYGIT" rm --cached story.txt >/dev/null
+mv story.txt tale.txt
+printf 'ALPHA-side\nbeta\ngamma\ndelta\nepsilon\n' > tale.txt
+"$MYGIT" add tale.txt >/dev/null
+"$MYGIT" commit -m "rename and a top edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'alpha\nbeta\ngamma\ndelta\nEPSILON-main\n' > story.txt
+"$MYGIT" add story.txt >/dev/null
+"$MYGIT" commit -m "a bottom edit" >/dev/null
+out=$("$MYGIT" merge side 2>&1); rc=$?
+expect_ok "rename with edits on both sides merges clean" "$rc"
+check "merge follows the rename into the new name" "Auto-merging tale.txt" "$out"
+check "their top edit landed through the rename" "ALPHA-side" "$(head -1 tale.txt)"
+check "our bottom edit landed through the rename" "EPSILON-main" "$(tail -1 tale.txt)"
+check_missing "the old name leaves the tree" "story.txt"
+out=$("$MYGIT" log 2>&1); check "rename merge records two parents" "Merge:   " "$out"
+cd ..
+
+# 2) theirs renames a file we never touch: silent, like git
+mkdir ren-silent && cd ren-silent || exit 1
+"$MYGIT" init >/dev/null
+printf 'alpha\nbeta\n' > old.txt
+printf 'anchor\n' > anchor.txt
+"$MYGIT" add old.txt anchor.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b feature >/dev/null
+"$MYGIT" rm --cached old.txt >/dev/null
+mv old.txt new.txt
+"$MYGIT" add new.txt >/dev/null
+"$MYGIT" commit -m "pure rename" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'anchor-main\n' > anchor.txt
+"$MYGIT" add anchor.txt >/dev/null
+"$MYGIT" commit -m "master work" >/dev/null
+out=$("$MYGIT" merge feature 2>&1); rc=$?
+expect_ok "one-sided rename merges clean" "$rc"
+check "pure rename stays quiet" "0" "$(grep -cE 'Auto-merging (old|new)\.txt' <<<"$out")"
+check "pure rename reports no conflict" "0" "$(grep -c CONFLICT <<<"$out")"
+check_file "the new name is on disk" "new.txt"
+check_missing "the old name is gone" "old.txt"
+check "content survived the rename" "alpha beta" "$(tr '\n' ' ' < new.txt)"
+cd ..
+
+# 3) both sides rename the same file to different names
+mkdir ren-rr && cd ren-rr || exit 1
+"$MYGIT" init >/dev/null
+printf 'x1\nx2\nx3\nx4\nx5\nx6\nx7\nx8\nx9\nx10\n' > src.txt
+"$MYGIT" add src.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b lefter >/dev/null
+"$MYGIT" rm --cached src.txt >/dev/null
+mv src.txt left.txt
+"$MYGIT" add left.txt >/dev/null
+"$MYGIT" commit -m "to left" >/dev/null
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" checkout -b righter >/dev/null
+"$MYGIT" rm --cached src.txt >/dev/null
+mv src.txt right.txt
+"$MYGIT" add right.txt >/dev/null
+"$MYGIT" commit -m "to right" >/dev/null
+"$MYGIT" checkout lefter >/dev/null
+out=$("$MYGIT" merge righter 2>&1); rc=$?
+expect_fail "rename/rename conflicts" "$rc"
+check "the conflict names both targets" "renamed to left.txt in HEAD and right.txt in righter" "$out"
+check_file "our rename stays on disk" "left.txt"
+check_file "their rename lands on disk" "right.txt"
+out=$("$MYGIT" status 2>&1)
+check "status lists our unmerged name" "both modified: left.txt" "$out"
+check "status lists their unmerged name" "both modified: right.txt" "$out"
+"$MYGIT" merge --abort >/dev/null
+check_missing "abort removes their rename" "right.txt"
+check_file "abort keeps our rename" "left.txt"
+cd ..
+
+# 4) ours renamed, theirs deleted the old name
+mkdir ren-rd && cd ren-rd || exit 1
+"$MYGIT" init >/dev/null
+printf 'p1\np2\np3\np4\np5\np6\np7\np8\np9\np10\n' > orig.txt
+printf 'anchor\n' > anchor.txt
+"$MYGIT" add orig.txt anchor.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b eraser >/dev/null
+"$MYGIT" rm orig.txt >/dev/null
+"$MYGIT" commit -m "delete it" >/dev/null
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" checkout -b keeper >/dev/null
+"$MYGIT" rm --cached orig.txt >/dev/null
+mv orig.txt moved.txt
+"$MYGIT" add moved.txt >/dev/null
+"$MYGIT" commit -m "rename" >/dev/null
+out=$("$MYGIT" merge eraser 2>&1); rc=$?
+expect_fail "rename/delete conflicts" "$rc"
+check "the conflict names both names" "orig.txt renamed to moved.txt in HEAD, but deleted in eraser" "$out"
+out=$("$MYGIT" status 2>&1)
+check "status blames their deletion" "deleted by them: moved.txt" "$out"
+check_file "the rename survives the conflict" "moved.txt"
+out=$("$MYGIT" merge --abort 2>&1)
+check_file "abort keeps our rename" "moved.txt"
+out=$("$MYGIT" status 2>&1)
+check "abort clears the merge state" "nothing to commit, working tree clean" "$out"
+cd ..
+
+# 5) theirs renamed, ours deleted the old name: resolvable
+mkdir ren-rd2 && cd ren-rd2 || exit 1
+"$MYGIT" init >/dev/null
+printf 'p1\np2\np3\np4\np5\np6\np7\np8\np9\np10\n' > orig.txt
+printf 'anchor\n' > anchor.txt
+"$MYGIT" add orig.txt anchor.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b mover >/dev/null
+"$MYGIT" rm --cached orig.txt >/dev/null
+mv orig.txt moved.txt
+"$MYGIT" add moved.txt >/dev/null
+"$MYGIT" commit -m "rename" >/dev/null
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" rm orig.txt >/dev/null
+"$MYGIT" commit -m "delete" >/dev/null
+out=$("$MYGIT" merge mover 2>&1); rc=$?
+expect_fail "their rename over our delete conflicts" "$rc"
+check "the conflict names their rename" "orig.txt renamed to moved.txt in mover, but deleted in HEAD" "$out"
+out=$("$MYGIT" status 2>&1)
+check "status blames our deletion" "deleted by us:   moved.txt" "$out"
+check_file "their rename waits in the tree" "moved.txt"
+"$MYGIT" add moved.txt >/dev/null
+"$MYGIT" commit -m "keep the rename" >/dev/null; rc=$?
+expect_ok "staging the rename resolves the merge" "$rc"
+out=$("$MYGIT" log 2>&1)
+check "the resolution records two parents" "Merge:   " "$out"
+cd ..
+
+# 6) both sides land on the same new name, one of them edited
+mkdir ren-same && cd ren-same || exit 1
+"$MYGIT" init >/dev/null
+printf 'q1\nq2\nq3\nq4\nq5\nq6\nq7\nq8\n' > shared.txt
+"$MYGIT" add shared.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b x >/dev/null
+"$MYGIT" rm --cached shared.txt >/dev/null
+mv shared.txt final.txt
+"$MYGIT" add final.txt >/dev/null
+"$MYGIT" commit -m "rename on x" >/dev/null
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" checkout -b y >/dev/null
+"$MYGIT" rm --cached shared.txt >/dev/null
+mv shared.txt final.txt
+printf 'q1\nq2\nq3\nq4\nq5\nq6\nq7\nq8\nY-TAIL\n' > final.txt
+"$MYGIT" add final.txt >/dev/null
+"$MYGIT" commit -m "rename and edit on y" >/dev/null
+"$MYGIT" checkout x >/dev/null
+out=$("$MYGIT" merge y 2>&1); rc=$?
+expect_ok "same-target renames merge clean" "$rc"
+check "the edit rides the shared rename" "Y-TAIL" "$(tail -1 final.txt)"
+check_missing "the old name stays gone" "shared.txt"
+cd ..
+
+# 7) a rewrite past the similarity bar is NOT a rename
+mkdir ren-weak && cd ren-weak || exit 1
+"$MYGIT" init >/dev/null
+printf 'a\nb\nc\nd\ne\nf\ng\nh\n' > keep.txt
+"$MYGIT" add keep.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b other >/dev/null
+"$MYGIT" rm keep.txt >/dev/null
+printf 'totally\ndifferent\ncontent\nhere\nnow\n' > fresh.txt
+"$MYGIT" add fresh.txt >/dev/null
+"$MYGIT" commit -m "delete and add" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'a\nb\nc\nd\ne\nf\ng\nEDITED\n' > keep.txt
+"$MYGIT" add keep.txt >/dev/null
+"$MYGIT" commit -m "edit" >/dev/null
+out=$("$MYGIT" merge other 2>&1); rc=$?
+expect_fail "unrelated delete plus add still conflicts" "$rc"
+check "weak similarity keeps the old conflict" "CONFLICT (modify/delete): keep.txt" "$out"
+"$MYGIT" merge --abort >/dev/null
+out=$("$MYGIT" status 2>&1)
+check "abort after the fallback conflict" "nothing to commit, working tree clean" "$out"
+cd ..
+
+# 8) the other side keeps the old name and adds the new one itself:
+#    no pairing - the honest add/add conflict, not a swallowed copy
+mkdir ren-collision && cd ren-collision || exit 1
+"$MYGIT" init >/dev/null
+printf 'v1\nv2\nv3\nv4\nv5\nv6\nv7\nv8\nv9\nv10\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" checkout -b twin >/dev/null
+"$MYGIT" rm --cached base.txt >/dev/null
+mv base.txt clone.txt
+"$MYGIT" add clone.txt >/dev/null
+"$MYGIT" commit -m "rename to clone" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'v1\nv2\nv3\nv4\nv5\nv6\nv7\nv8\nv9\nv10\nMASTER-EDIT\n' > clone.txt
+"$MYGIT" add clone.txt >/dev/null
+"$MYGIT" commit -m "independent add" >/dev/null
+out=$("$MYGIT" merge twin 2>&1); rc=$?
+expect_fail "independent add over a rename stays honest" "$rc"
+check "the collision surfaces as add/add" "CONFLICT (content): Merge conflict in clone.txt" "$out"
+check_missing "their untouched old name still gets deleted" "base.txt"
+"$MYGIT" merge --abort >/dev/null
+out=$("$MYGIT" status 2>&1)
+check "abort clears the collision" "nothing to commit, working tree clean" "$out"
+cd ..
+cd ..
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"
