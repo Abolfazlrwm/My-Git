@@ -767,10 +767,14 @@ void MyGit::resolve_conflict(const string &path)
     if (!found)
         return;
 
-    ofstream f(conflicts_file.c_str());
-    for (auto const &item : list)
-        if (item.second != path)
-            f << item.first << " " << item.second << "\n";
+    // scoped on purpose: Windows refuses to delete a file a stream still
+    // holds open, so the rewrite must land and close before the remove
+    {
+        ofstream f(conflicts_file.c_str());
+        for (auto const &item : list)
+            if (item.second != path)
+                f << item.first << " " << item.second << "\n";
+    }
     if (list.size() == 1)
     {
         error_code ec;
