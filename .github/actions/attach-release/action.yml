@@ -24,6 +24,10 @@ runs:
         # the other jobs; a short poll still smooths over that race
         for i in $(seq 1 30); do
           if gh release upload "$GITHUB_REF_NAME" out/* --clobber; then
+            # a tag that was deleted and re-pushed turns its release back
+            # into a draft; publish it so the assets are publicly
+            # downloadable without a manual step
+            gh release edit "$GITHUB_REF_NAME" --draft=false >/dev/null 2>&1 || true
             exit 0
           fi
           echo "release not ready yet (attempt $i/30), waiting 10s"
