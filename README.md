@@ -7,7 +7,8 @@ git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init` (or `clone` from an existing local repository), `add`, `commit`,
 `log`, `diff`, `status`, `branch`, `merge`, `tag`,
-`checkout`, `show`, `restore`, `rm`, `stash` — including three-way merges with
+`checkout`, `show`, `restore`, `rm`, `stash` — including rename-aware
+three-way merges with
 git-style conflict markers when branches diverge, and git-style
 `pre-commit`/`post-commit` hooks that let a script veto or observe every
 commit.
@@ -118,7 +119,7 @@ nothing to commit, working tree clean
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
 | `checkout <name>` | switch to a branch or tag, or detach at a commit |
 | `checkout -b <name>` | create a branch at HEAD and switch to it in one step |
-| `merge <branch>` | three-way merge when histories diverge, fast-forward otherwise; clean results auto-commit with two parents |
+| `merge <branch>` | three-way merge when histories diverge, fast-forward otherwise; renames detected on both sides; clean results auto-commit with two parents |
 | `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
@@ -186,12 +187,17 @@ Everything lives inside `.mygit/`, all of it plain text:
 - **Merge.** Fast-forward when one side is an ancestor of the other; a
   real three-way merge when histories diverged. The merge base — the
   closest commit reachable from both tips — is found by walking every
-  parent edge, so it works through earlier merge commits. Per file:
+  parent edge, so it works through earlier merge commits. Renames are
+  detected per side (a path that side deleted paired with a path that
+  side added at 50% line similarity, one-to-one, strongest first) and
+  the other side's edits follow the file into its new name. Per file:
   one-sided edits and deletions apply, separated edits combine through a
   line-level three-way merge built on the same LCS engine as `diff`, and
   touching edits leave git-style conflict markers until you resolve them
-  (`add`) or back out (`merge --abort`). A clean merge commits itself as
-  `Merge branch '<name>'` with two parents.
+  (`add`) or back out (`merge --abort`). Rename/rename and rename/delete
+  land as their own conflict kinds, both versions left in the tree. A
+  clean merge commits itself as `Merge branch '<name>'` with two
+  parents.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
   tree stays faithful to what was actually committed. Repositories created
@@ -218,10 +224,13 @@ file. Methodology, full tables and honest interpretation live in
 
 Saying this up front, since it is a learning project:
 
-- Merge resolves one base and one replacement per region: no rename
-  detection, no octopus merges, and edits with no unchanged line between
-  them conflict even when they would not overlap. Add/add over an empty
-  base always conflicts.
+- Merge resolves one base and one replacement per region: no octopus
+  merges, and edits with no unchanged line between them conflict even
+  when they would not overlap. Add/add over an empty base always
+  conflicts. Rename detection is deliberately small: it pairs a deleted
+  path with an added one at 50% line similarity or better, one rename
+  per side, and a target the other side still holds under both names
+  falls back to a plain conflict rather than risking a swallowed copy.
 - No network remotes: no push, pull or fetch. `clone` copies a repository
   across local paths (the store travels verbatim; merge state, stash and
   hooks stay behind); everything else is a single local repository.
@@ -240,8 +249,9 @@ Saying this up front, since it is a learning project:
   parent edge degrades to "this commit rewrote the file".
 
 Things I'd like to get to eventually live in the
-[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the next
-candidate is rename-aware merge detection.
+[open issues](https://github.com/Abolfazlrwm/My-Git/issues) — the
+shortlist currently has a `grep` over tracked files and copy detection
+in blame.
 
 ## Documentation
 
@@ -266,7 +276,7 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 341 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 383 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
 tag, restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
