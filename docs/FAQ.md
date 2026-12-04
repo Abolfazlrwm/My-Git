@@ -86,6 +86,39 @@ Blame reports committed content: if the file drifted on disk, a note on
 stderr says so and `diff` is the tool for it. The algorithm is in
 [INTERNALS.md](INTERNALS.md#blame).
 
+## Can two repositories share history? How do `push`, `fetch` and `pull` work?
+
+Yes, since 1.15 — over filesystem paths, in keeping with the
+zero-dependency design: no network transport, no packing, objects travel
+as loose files exactly like `clone` moves them. Register the other
+checkout once (`mygit remote add origin ../shared`) and the two sides can
+exchange work:
+
+- `mygit push origin` copies the commits the remote's store lacks, then
+  moves the remote's ref — fast-forward only, so nobody's history is
+  rewritten by accident. A ref the local store cannot verify refuses with
+  the fetch-first guidance; `--force` overwrites and says `(forced
+  update)`. Tags push the same way and are immovable without `--force`,
+  like git's convention.
+- When the remote has that branch checked out, the push follows git's
+  `receive.denyCurrentBranch=updateInstead`: a dirty checkout refuses (the
+  message names the file carrying uncommitted edits), a clean one is
+  synced — the pushed tree lands on its disk, its index is rewritten — so
+  the other checkout can commit right away.
+- `mygit fetch` brings objects and branch tips into
+  `.mygit/refs/remotes/origin/<branch>` without touching the working tree;
+  `mygit fetch` with no argument fetches every configured remote.
+- `mygit pull origin` is fetch plus the merge engine, so it behaves
+  exactly like `mygit merge` does locally: behind fast-forwards, diverged
+  histories auto-merge with two parents, touching edits leave the familiar
+  markers with `origin/master` as the theirs label, and `merge --abort`
+  backs out.
+
+Honest scope: one ref moves per push, fetch brings branches but not the
+remote's tags, and a fetched tip merges through `pull` — `merge` still
+speaks branch names only. The formats and the copying walk are in
+[INTERNALS.md](INTERNALS.md#remotes).
+
 ## Where does this string live? How does `grep` decide what to search?
 
 `mygit grep <pattern> [prefix]` is a literal, case-sensitive substring

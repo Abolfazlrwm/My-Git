@@ -12,7 +12,9 @@ all of the code first.
 ├── objects/     # one file per unique file content, named by its hash
 ├── commits/     # one file per commit, named by the commit id
 ├── refs/heads/  # one file per branch, containing its tip commit id
+├── refs/remotes/ # fetched remote branch tips: <remote>/<branch>
 ├── tags/        # one file per tag, containing the tagged commit id
+├── remotes      # the remote table: "name<TAB>path" per line
 ├── index        # staging area: path -> object hash, one entry per line
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
@@ -204,6 +206,34 @@ entry, and an untracked file in the way refuses the whole pop before
 anything is written. Two plain trades from git's richer model: staged
 and unstaged edits park together as one snapshot, and popped changes
 come back unstaged.
+
+## Remotes
+
+Two repositories talk over filesystem paths. The table in `.mygit/remotes`
+holds one `name<TAB>path` pair per line, written by `remote add` and read
+fresh on every transport command, which re-validates that the path still
+holds a `.mygit/` store.
+
+Fetched branch tips land in `refs/remotes/<remote>/<branch>` — the same
+one-file-per-ref model as branches, in a namespace `branch` never walks.
+`fetch` with no argument fetches every configured remote; `fetch` of a
+settled remote prints nothing (git prints nothing there too).
+
+Transports copy whole loose files, never diffs: `push` walks the local DAG
+from the branch tip and stops wherever the remote's `commits/` already
+holds the id, `fetch` walks the remote's DAG (reading its commit records in
+place, without copying first) and stops wherever the local `commits/` holds
+it. Both directions copy the commit record plus every object its tree
+references, skipping objects the destination already has — the flat
+content-addressed store makes "already has it" a single `stat`.
+
+Pushing a branch the remote has checked out behaves like git's
+`receive.denyCurrentBranch=updateInstead`: the push refuses while the
+remote's index does not match its HEAD tree or a touched path carries
+uncommitted edits, then materializes the pushed tree on the remote's disk
+and rewrites its `index` to match, so the other checkout never goes stale.
+The remote's ref is written only after the objects land and the guard
+passes.
 
 ## Commits
 

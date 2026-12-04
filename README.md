@@ -128,6 +128,12 @@ nothing to commit, working tree clean
 | `cherry-pick --abort` | back out of a conflicted pick, restoring the pre-pick tree |
 | `grep <pattern> [prefix]` | literal substring search over every tracked file in the working tree; hits print as `path:line:text`, a binary file is named once, and nothing found exits 1 |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
+| `remote add <name> <path>` | register a local repository as a remote; the path must hold a real `.mygit/` store, checked at add time |
+| `remote [-v]` | list configured remotes, `-v` with their paths |
+| `remote remove <name>` | forget a remote and delete the tracking refs it owned |
+| `push <remote> [ref]` | move a branch or tag out: objects copied first, the remote's ref fast-forwards only; `--force` overwrites loudly; a checked-out remote branch follows the push like git's `updateInstead` |
+| `fetch [remote]` | copy the remote's objects in and record its branch tips under `refs/remotes/<remote>/<branch>`; the working tree never moves; no argument fetches every configured remote |
+| `pull <remote> [branch]` | fetch, then merge the remote branch into HEAD: behind fast-forwards, diverged auto-merges, touching edits conflict |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
 | `restore <file>` | discard unstaged edits, back to HEAD's content |
 | `restore --staged <file>` | unstage: the index entry goes back to HEAD's version (a newly staged file becomes untracked again); the working tree never moves |
@@ -158,7 +164,19 @@ and `status` announces the state (`You are currently cherry-picking commit
 tree and refuses when unrelated work would be lost. `mygit stash` is the way out
 of that guard: park tracked changes, merge or pull a branch, then pop the
 changes back — the pop reuses the merge engine, so a tree that moved since
-the stash auto-merges and touching edits conflict honestly. Diffs render
+the stash auto-merges and touching edits conflict honestly. Repositories
+also talk to each other: `push` copies the missing objects and moves the
+remote's ref, fast-forward only — a non-fast-forward or unverifiable push
+refuses with the fetch-first guidance, and `--force` overwrites loudly —
+while a push to the branch a remote has checked out refuses until that
+checkout is clean, then syncs its tree and index so nothing goes stale
+(the local-remote reading of git's `receive.denyCurrentBranch=
+updateInstead`). `fetch` brings objects and branch tips into
+`.mygit/refs/remotes/<remote>/<branch>` without touching the working
+tree, and `pull` is fetch plus the merge engine: a branch that is behind
+fast-forwards, diverged histories auto-merge as `Merge branch
+'<remote>/<branch>'`, and touching edits leave the familiar markers with
+the tracking ref as the theirs label. Diffs render
 git-style: cyan
 `@@` hunk headers, red removals, green additions. `blame <file>` prints
 every line with the commit that last touched it (`hash (date) n) line`),
@@ -190,8 +208,10 @@ Everything lives inside `.mygit/`, all of it plain text:
 ├── objects/     # file contents, named by their SHA-256
 ├── commits/     # one text file per commit
 ├── refs/heads/  # one file per branch, holding its tip commit id
+├── refs/remotes/ # fetched remote branch tips: <remote>/<branch>
 ├── hooks/       # executable scripts: pre-commit gates, post-commit observes
 ├── tags/        # one file per tag, holding the tagged commit id
+├── remotes      # the remote table: name<TAB>path per line
 ├── index        # staging area: path -> object hash
 └── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ```
@@ -245,6 +265,24 @@ Everything lives inside `.mygit/`, all of it plain text:
   and refuses when the tree carries work the pick did not put there.
   The resolution commit is single-parent; clone leaves the marker
   behind, like every other piece of runtime state.
+- **Remotes.** Repositories talk to each other over filesystem paths —
+  no network transport, no packing: objects travel as loose files,
+  exactly like clone moves them. `push` walks the history the remote
+  lacks (stopping wherever the remote already holds a commit), copies
+  those records and objects, and moves the remote's ref last so a push
+  that dies halfway leaves the old tip intact. Branch pushes are
+  fast-forward only, checked by walking ancestry; a remote tip the local
+  store cannot see refuses with fetch-first guidance rather than a guess,
+  and `--force` overwrites while saying so. When the remote has the
+  branch checked out, the push additionally refuses until that checkout
+  is clean — index matching its HEAD, no uncommitted edits on any path
+  the push would touch — then materializes the pushed tree on its disk
+  and rewrites its index, the updateInstead contract. `fetch` walks the
+  remote's history the other way, records its branch tips under
+  `refs/remotes/<remote>/<branch>` and never touches the working tree;
+  `pull` is fetch plus `merge_commit`, the parameterized machinery
+  `mygit merge` itself runs, so a pulled tip merges exactly like a local
+  branch would.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
   tree stays faithful to what was actually committed. Repositories created
@@ -278,9 +316,11 @@ Saying this up front, since it is a learning project:
   path with an added one at 50% line similarity or better, one rename
   per side, and a target the other side still holds under both names
   falls back to a plain conflict rather than risking a swallowed copy.
-- No network remotes: no push, pull or fetch. `clone` copies a repository
-  across local paths (the store travels verbatim; merge state, stash and
-  hooks stay behind); everything else is a single local repository.
+- Remotes are filesystem paths: no network transport, no packing —
+  objects travel as loose files, so a push copies every missing object
+  byte for byte. One ref moves per push (no refspecs, no `--all`), fetch
+  brings the remote's branches but not its tags, and a fetched tip
+  merges through `pull` — `merge` still speaks branch names only.
 - `cherry-pick` walks paths, not renames — like `revert`: a picked commit
   that renamed a file lands as a delete of the old name plus an add of
   the new one, and a merge commit is picked through `-m` by taking one
@@ -332,9 +372,10 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 507 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 577 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
-revert, cherry-pick, grep, tag, restore, checkout, cat-file) plus the error paths (double init, missing
+revert, cherry-pick, grep, tag, restore, checkout, cat-file, remote, push,
+fetch, pull) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
 bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
