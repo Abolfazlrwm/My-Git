@@ -1785,6 +1785,217 @@ check "help documents cat-file" "cat-file" "$out"
 check "help documents checkout -b" "checkout -b" "$out"
 check "help documents blame" "blame" "$out"
 
+# ---- local remotes ---------------------------------------------------------
+# repositories talking to each other over filesystem paths (issue #11):
+# the remote table, push (fast-forward only, a checked-out remote follows
+# like git's updateInstead), fetch into tracking refs, pull as fetch plus
+# the three-way merge. Self-contained lab: origin starts empty, the local
+# checkout carries one commit
+rm -rf remote-lab
+mkdir remote-lab
+cd remote-lab || exit 1
+
+"$MYGIT" remote >/dev/null 2>&1; rc=$?; expect_fail "remote outside a repo exits nonzero" "$rc"
+"$MYGIT" init >/dev/null
+printf 'local base\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m "base" >/dev/null
+
+out=$("$MYGIT" remote 2>&1)
+check "no remotes prints the way out" "no remotes configured" "$out"
+"$MYGIT" push nowhere >/dev/null 2>&1; rc=$?; expect_fail "push to an unknown remote exits nonzero" "$rc"
+out=$("$MYGIT" push nowhere 2>&1)
+check "push to an unknown remote names the fix" "no remote named 'nowhere'" "$out"
+"$MYGIT" fetch >/dev/null 2>&1; rc=$?; expect_fail "fetch with no remotes exits nonzero" "$rc"
+"$MYGIT" pull origin >/dev/null 2>&1; rc=$?; expect_fail "pull with no remotes exits nonzero" "$rc"
+
+"$MYGIT" remote add "bad/name" ../origin >/dev/null 2>&1; rc=$?
+expect_fail "a remote name cannot hold a slash" "$rc"
+"$MYGIT" remote add origin ../not-a-repo >/dev/null 2>&1; rc=$?
+expect_fail "remote add validates the path" "$rc"
+out=$("$MYGIT" remote add origin ../not-a-repo 2>&1)
+check "remote add explains a bad path" "not a MyGit repository" "$out"
+
+# the remote starts as a bare checkout: initialized, no commits, so the
+# first push lands as a new branch rather than fighting a foreign history
+mkdir origin
+(cd origin && "$MYGIT" init >/dev/null)
+"$MYGIT" remote add origin origin
+check_file "remote add records the table" ".mygit/remotes"
+out=$("$MYGIT" remote 2>&1)
+check "remote lists by name" "origin" "$out"
+out=$("$MYGIT" remote -v 2>&1)
+check "remote -v carries the path" $'origin\torigin' "$out"
+"$MYGIT" remote add origin ../origin >/dev/null 2>&1; rc=$?
+expect_fail "duplicate remote name exits nonzero" "$rc"
+
+"$MYGIT" push origin nope >/dev/null 2>&1; rc=$?
+expect_fail "push of an unknown ref exits nonzero" "$rc"
+out=$("$MYGIT" push origin nope 2>&1)
+check "push of an unknown ref says so" "is not a branch or tag here" "$out"
+
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_ok "push of the current branch succeeds" "$rc"
+out=$("$MYGIT" push origin 2>&1)
+check "push again is up to date" "Everything up-to-date" "$out"
+tip=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+check_file "push created the remote ref" "origin/.mygit/refs/heads/master"
+check "the remote ref points at the pushed tip" "$tip" \
+    "$(cut -c1-7 origin/.mygit/refs/heads/master)"
+
+# the remote has master checked out: the push synced its checkout, the
+# local-remote reading of git's receive.denyCurrentBranch=updateInstead
+check "push materializes the pushed tree in the remote checkout" \
+    "local base" "$(cat origin/base.txt)"
+out=$(cd origin && "$MYGIT" status 2>&1)
+check "the remote checkout stays clean after a push" \
+    "working tree clean" "$out"
+check_file "the remote index follows the pushed tree" "origin/.mygit/index"
+
+# fast-forward push carries the new commit and the checkout follows it
+printf 'local base\ngrown\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m "grew" >/dev/null
+out=$("$MYGIT" push origin 2>&1); rc=$?
+expect_ok "a fast-forward push succeeds" "$rc"
+check "the ff push moved the remote ref" "master -> master" "$out"
+check "the remote checkout follows the pushed commit" "grown" "$(cat origin/base.txt)"
+
+# the remote's own uncommitted work is never discarded
+printf 'local base\ngrown\ndrafted\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m "drafted" >/dev/null
+printf 'origin sketch\n' >> origin/base.txt
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_fail "push refuses a dirty remote checkout" "$rc"
+out=$("$MYGIT" push origin 2>&1)
+check "the refusal names the edited file" "has uncommitted edits there" "$out"
+check "the remote's uncommitted edit survived the refusal" \
+    "origin sketch" "$(tail -1 origin/base.txt)"
+(cd origin && "$MYGIT" restore base.txt >/dev/null)
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_ok "push succeeds once the remote checkout is clean" "$rc"
+
+# a staged-but-uncommitted file blocks the push just the same
+printf 'staged on origin\n' > origin/staged.txt
+(cd origin && "$MYGIT" add staged.txt >/dev/null)
+printf 'more\n' > more.txt
+"$MYGIT" add more.txt >/dev/null
+"$MYGIT" commit -m "more" >/dev/null
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_fail "push refuses when the remote's index is ahead of its HEAD" "$rc"
+out=$("$MYGIT" push origin 2>&1)
+check "the staged refusal says index" "its index does not match its HEAD" "$out"
+(cd origin && "$MYGIT" restore --staged staged.txt >/dev/null)
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_ok "push succeeds once the remote's index matches again" "$rc"
+
+# the remote gains commits this checkout has never seen (another machine
+# published): push refuses honestly, fetch brings them in, pull lands
+(cd origin && printf 'published remotely\n' > remote.txt \
+    && "$MYGIT" add remote.txt >/dev/null && "$MYGIT" commit -m "published" >/dev/null)
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_fail "push refuses commits it cannot verify" "$rc"
+out=$("$MYGIT" push origin 2>&1)
+check "the refusal points at fetch" "the remote has commits you do not have" "$out"
+out=$("$MYGIT" fetch 2>&1) # no argument: every configured remote
+check "bare fetch reports the source" "From origin" "$out"
+check_file "fetch records the tracking ref" ".mygit/refs/remotes/origin/master"
+check_file "fetch brought the remote's objects" ".mygit/commits/$(cut -c1-64 .mygit/refs/remotes/origin/master)"
+out=$("$MYGIT" fetch origin 2>&1)
+check_empty "a settled fetch is quiet" "$out"
+out=$("$MYGIT" pull origin 2>&1)
+check "pull fast-forwards a branch that is behind" "Fast-forward" "$out"
+check "the pulled file lands" "published remotely" "$(cat remote.txt)"
+
+# diverged: independent edits on both sides auto-merge, auto-commit
+printf 'local side\n' > side.txt
+"$MYGIT" add side.txt >/dev/null
+"$MYGIT" commit -m "local side" >/dev/null
+(cd origin && printf 'remote side\n' > away.txt \
+    && "$MYGIT" add away.txt >/dev/null && "$MYGIT" commit -m "remote side" >/dev/null)
+"$MYGIT" pull origin >/dev/null 2>&1; rc=$?
+expect_ok "diverged pull merges cleanly" "$rc"
+out=$("$MYGIT" log --oneline | head -1)
+check "the pull commit names the remote" "Merge branch 'origin/master'" "$out"
+out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent")
+check "the pull commit has two parents" "2" "$out"
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_ok "push after the merge fast-forwards" "$rc"
+
+# touching edits conflict, with the tracking ref as the theirs label
+printf 'local wins?\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m "local base edit" >/dev/null
+(cd origin && printf 'remote wins?\n' > base.txt \
+    && "$MYGIT" add base.txt >/dev/null && "$MYGIT" commit -m "remote base edit" >/dev/null)
+"$MYGIT" pull origin >/dev/null 2>&1; rc=$?
+expect_fail "a touching pull conflicts" "$rc"
+check "the conflict carries the markers" "<<<<<<< HEAD" "$(cat base.txt)"
+check "the theirs label is the tracking ref" ">>>>>>> origin/master" "$(cat base.txt)"
+out=$("$MYGIT" status 2>&1)
+check "status lists the unmerged path" "Unmerged paths" "$out"
+printf 'resolved\n' > base.txt
+"$MYGIT" add base.txt >/dev/null
+"$MYGIT" commit -m "concluded pull" >/dev/null; rc=$?
+expect_ok "the resolution concludes the pull" "$rc"
+out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent")
+check "the pull conclusion has two parents" "2" "$out"
+
+# tags travel by the same object copy, immovable without --force
+"$MYGIT" tag shipped >/dev/null
+"$MYGIT" push origin shipped >/dev/null 2>&1; rc=$?
+expect_ok "pushing a tag succeeds" "$rc"
+out=$("$MYGIT" push origin shipped 2>&1)
+check "pushing the same tag again is up to date" "Everything up-to-date" "$out"
+check_file "the remote holds the tag" "origin/.mygit/tags/shipped"
+# the remote's copy moves aside: retag it at an old commit there
+old=$(cd origin && "$MYGIT" log --oneline | tail -1 | awk '{print $2}')
+(cd origin && "$MYGIT" tag -d shipped >/dev/null && "$MYGIT" tag shipped "$old" >/dev/null)
+"$MYGIT" push origin shipped >/dev/null 2>&1; rc=$?
+expect_fail "a tag the remote holds elsewhere refuses" "$rc"
+out=$("$MYGIT" push origin shipped 2>&1)
+check "the tag refusal explains itself" "the remote already has tag 'shipped'" "$out"
+"$MYGIT" push origin shipped --force >/dev/null 2>&1; rc=$?
+expect_ok "a forced tag push moves it" "$rc"
+check "the remote tag now points at our target" \
+    "$(cat .mygit/tags/shipped)" "$(cat origin/.mygit/tags/shipped)"
+
+# --force overwrites a branch the local store cannot verify, loudly
+(cd origin && printf 'origin only\n' > solo.txt \
+    && "$MYGIT" add solo.txt >/dev/null && "$MYGIT" commit -m "origin solo" >/dev/null)
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_fail "the unverifiable push still refuses" "$rc"
+out=$("$MYGIT" push origin --force 2>&1)
+check "a forced branch push says forced update" "(forced update)" "$out"
+check "the forced push moved the remote ref" \
+    "$("$MYGIT" log --oneline | head -1 | awk '{print $2}')" \
+    "$(cut -c1-7 origin/.mygit/refs/heads/master)"
+check "the forced push synced the remote checkout" "resolved" "$(head -1 origin/base.txt)"
+
+# remote remove forgets the name and the tracking refs it owned
+"$MYGIT" remote remove origin
+check_missing "remote remove clears the tracking refs" ".mygit/refs/remotes/origin"
+"$MYGIT" push origin >/dev/null 2>&1; rc=$?
+expect_fail "push after remote remove exits nonzero" "$rc"
+out=$("$MYGIT" remote 2>&1)
+check "the table is empty again" "no remotes configured" "$out"
+
+# clone leaves the remote table behind, like every runtime state
+"$MYGIT" remote add origin origin
+rm -rf lab-clone
+"$MYGIT" clone . lab-clone >/dev/null 2>&1; rc=$?
+expect_ok "cloning a repo with remotes succeeds" "$rc"
+check_missing "clone drops the remote table" "lab-clone/.mygit/remotes"
+
+out=$("$MYGIT" help 2>&1)
+check "help documents push" "push <remote>" "$out"
+check "help documents fetch" "fetch" "$out"
+check "help documents pull" "pull <remote>" "$out"
+check "help documents remote add" "remote add" "$out"
+
+cd .. || exit 1
+
 echo
 echo "passed: $pass, failed: $fail"
 [[ $fail -eq 0 ]]
