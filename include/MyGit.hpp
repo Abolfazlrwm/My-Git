@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <functional>
 
 // a commit is one snapshot: its id, parent chain, message, timestamp
 // and the exact file->object map it captured. A merge commit carries a
@@ -17,6 +18,13 @@ struct Commit
     std::string timestamp;
     std::map<std::string, std::string> files;
 };
+
+// commit-record parsing shared by this store and other repositories'
+// stores (remotes read their history without copying it first): the
+// record is parent, [second parent], timestamp, message, --FILES--,
+// then path hash lines
+bool looks_like_commit_id(const std::string &line);
+Commit parse_commit_record(std::istream &f, const std::string &hash);
 
 class MyGit
 {
@@ -74,6 +82,25 @@ public:
     bool list_tags();
     bool delete_tag(const std::string &name);
 
+    // local remotes (implemented in src/Remotes.cpp): repositories talk
+    // to each other over filesystem paths - no network transport, no
+    // packing, objects travel as loose files exactly like 'clone' moves
+    // them. push fast-forwards only; pull is fetch plus the three-way
+    // merge
+    bool remote_list(bool verbose);
+    bool remote_add(const std::string &name, const std::string &path);
+    bool remote_remove(const std::string &name);
+    // move a branch or tag to the remote; an empty name pushes the
+    // current branch. force overwrites a ref that would not fast-forward
+    bool push(const std::string &remote, const std::string &name, bool force);
+    // copy the remote's objects and branch tips into the tracking refs;
+    // an empty name fetches every configured remote. The working tree is
+    // never touched
+    bool fetch(const std::string &remote);
+    // fetch, then merge the remote branch into HEAD through the same
+    // three-way engine 'merge' uses
+    bool pull(const std::string &remote, const std::string &branch);
+
     // stash: park the tracked working tree, then bring it back later.
     // pop drops the entry after a clean apply; apply always keeps it
     bool stash();
@@ -104,6 +131,9 @@ private:
     const std::string cherry_pick_file = ".mygit/CHERRY_PICK_HEAD";
     const std::string stash_file = ".mygit/stash";
     const std::string hooks_dir = ".mygit/hooks";
+    // remotes: the name<TAB>path table plus where fetched branch tips land
+    const std::string remotes_file = ".mygit/remotes";
+    const std::string remote_refs_dir = ".mygit/refs/remotes";
 
     bool directory_exists(const std::string &path);
     bool file_exists(const std::string &path);
@@ -149,6 +179,10 @@ private:
     bool is_ancestor(const std::string &ancestor, const std::string &from);
     std::string merge_base(const std::string &a, const std::string &b);
     bool working_tree_dirty();
+    // the machinery behind 'mygit merge <branch>', parameterized on the
+    // target commit and its display label so pull can merge a fetched
+    // tip through the exact same code path
+    bool merge_commit(const std::string &target, const std::string &label);
 
     // .mygitignore matching
     bool is_ignored(const std::string &path);
@@ -158,6 +192,30 @@ private:
     // object whose tree is the parked working tree
     std::vector<std::string> load_stash();
     void save_stash(const std::vector<std::string> &entries);
+
+    // remotes plumbing (implemented in src/Remotes.cpp)
+    std::vector<std::pair<std::string, std::string>> load_remotes();
+    std::string remote_path_for(const std::string &name);
+    // shared front matter for push/fetch/pull: the remote must be
+    // configured and the path it names must still hold a repository;
+    // the resolved path comes back through `path`
+    bool remote_ready(const std::string &name, std::string &path);
+    // the branch a remote checkout currently has out (its HEAD); empty
+    // when the remote is detached
+    std::string remote_head_branch(const std::string &path);
+    // walk a history from tip, stopping wherever the other store already
+    // holds the commit; returns tip-first, newest first
+    std::vector<std::string> missing_history(
+        const std::string &tip,
+        const std::function<bool(const std::string &)> &have,
+        const std::function<Commit(const std::string &)> &load);
+    // read a commit record out of another repository's store
+    Commit load_commit_at(const std::string &repo_root, const std::string &hash);
+    // copy one commit record and every object its tree references across
+    // stores: _to pushes this history into the remote, _from pulls the
+    // remote's history in. false when the record is missing at the source
+    bool copy_commit_to(const std::string &repo_root, const std::string &hash);
+    bool copy_commit_from(const std::string &repo_root, const std::string &hash);
 };
 
 #endif

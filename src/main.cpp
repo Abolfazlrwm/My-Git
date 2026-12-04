@@ -31,6 +31,12 @@ void print_help()
     cout << "  grep <pattern> [pre]  literal search over tracked files, path:line:text\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
     cout << "  tag -d <name>         delete a tag\n";
+    cout << "  remote add <n> <path> register a local repository as a remote\n";
+    cout << "  remote [-v]           list configured remotes (-v with paths)\n";
+    cout << "  remote remove <name>  forget a remote and its tracking refs\n";
+    cout << "  push <remote> [ref]   move a branch or tag out (fast-forward only)\n";
+    cout << "  fetch [remote]        copy the remote's objects and branch tips in\n";
+    cout << "  pull <remote> [br]    fetch, then merge the remote branch into HEAD\n";
     cout << "  cat-file <hash>       dump a raw object or commit record\n";
     cout << "  restore <file>        discard unstaged edits, back to HEAD's content\n";
     cout << "  restore --staged <f>  unstage: index entry back to HEAD, tree untouched\n";
@@ -235,6 +241,74 @@ int main(int argc, char *argv[])
             ok = git.create_tag(argv[2], argc > 3 ? argv[3] : "");
         else
             ok = git.list_tags();
+    }
+    else if (cmd == "remote")
+    {
+        if (argc > 4 && string(argv[2]) == "add")
+            ok = git.remote_add(argv[3], argv[4]);
+        else if (argc > 2 && string(argv[2]) == "add")
+        {
+            cerr << "error: 'remote add' needs a name and a path: "
+                 << "mygit remote add <name> <path>." << endl;
+            ok = false;
+        }
+        else if (argc > 3 && string(argv[2]) == "remove")
+            ok = git.remote_remove(argv[3]);
+        else if (argc > 2 && string(argv[2]) == "remove")
+        {
+            cerr << "error: 'remote remove' requires a name." << endl;
+            ok = false;
+        }
+        else if (argc == 2)
+            ok = git.remote_list(false);
+        else if (argc == 3 && string(argv[2]) == "-v")
+            ok = git.remote_list(true);
+        else
+        {
+            cerr << "error: unknown remote subcommand; "
+                 << "use add, remove, -v or nothing." << endl;
+            ok = false;
+        }
+    }
+    else if (cmd == "push")
+    {
+        // forms: push <remote> | push <remote> <branch|tag> ; --force
+        // lands anywhere in the argument list, like git
+        string remote, name;
+        bool force = false;
+        for (int i = 2; i < argc; ++i)
+        {
+            if (string(argv[i]) == "--force" || string(argv[i]) == "-f")
+                force = true;
+            else if (remote.empty())
+                remote = argv[i];
+            else if (name.empty())
+                name = argv[i];
+        }
+        if (remote.empty())
+        {
+            cerr << "error: usage 'mygit push <remote> [branch|tag]'; "
+                 << "--force overwrites a ref that would not fast-forward."
+                 << endl;
+            ok = false;
+        }
+        else
+            ok = git.push(remote, name, force);
+    }
+    else if (cmd == "fetch")
+    {
+        // no argument fetches every configured remote
+        ok = git.fetch(argc > 2 ? argv[2] : "");
+    }
+    else if (cmd == "pull")
+    {
+        if (argc > 2)
+            ok = git.pull(argv[2], argc > 3 ? argv[3] : "");
+        else
+        {
+            cerr << "error: usage 'mygit pull <remote> [branch]'." << endl;
+            ok = false;
+        }
     }
     else if (cmd == "cat-file" && argc > 2)
     {

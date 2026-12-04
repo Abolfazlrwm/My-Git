@@ -91,9 +91,9 @@ bool MyGit::init()
 // - objects, commits, branches, tags, HEAD - so history and ids survive
 // byte for byte, including objects no ref points at (small repos, no
 // packfiles). Runtime state stays behind on purpose: a mid-merge source
-// stays mid-merge there, the clone starts with no stash stack, an empty
-// hooks dir and a fresh index, matching what git carries over. Network
-// remotes are out of scope by design.
+// stays mid-merge there, the clone starts with no stash stack, no remote
+// table (remotes are per-checkpoint config, like hooks), an empty hooks
+// dir and a fresh index, matching what git carries over.
 bool MyGit::clone_repo(const string &src, const string &dst)
 {
     namespace fs = std::filesystem;
@@ -153,6 +153,7 @@ bool MyGit::clone_repo(const string &src, const string &dst)
     fs::remove(cherry_pick_file, ignore);
     fs::remove(stash_file, ignore);
     fs::remove(index_file, ignore);
+    fs::remove(remotes_file, ignore);
     for (const auto &entry : fs::directory_iterator(hooks_dir, ignore))
         fs::remove(entry.path(), ignore);
 
@@ -689,12 +690,11 @@ bool looks_like_commit_id(const string &line)
     return true;
 }
 
-Commit MyGit::load_commit_object(const string &hash)
+// one parser for the record layout, used on this store (load_commit_object)
+// and on other repositories' stores (remotes, src/Remotes.cpp)
+Commit parse_commit_record(istream &f, const string &hash)
 {
     Commit c;
-    ifstream f((commits_dir + "/" + hash).c_str());
-    if (!f)
-        return c;
     c.id = hash;
     getline(f, c.parent_id);
     string next;
@@ -714,7 +714,15 @@ Commit MyGit::load_commit_object(const string &hash)
     string n, h_val;
     while (f >> n >> h_val)
         c.files[n] = h_val;
-    return f.close(), c;
+    return c;
+}
+
+Commit MyGit::load_commit_object(const string &hash)
+{
+    ifstream f((commits_dir + "/" + hash).c_str());
+    if (!f)
+        return Commit();
+    return parse_commit_record(f, hash);
 }
 
 // HEAD is symbolic ("ref: refs/heads/<name>") in repos created since 1.3.
