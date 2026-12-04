@@ -5,15 +5,19 @@ _mygit()
 {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cmds="init add commit log diff blame grep show status branch checkout merge revert cherry-pick tag cat-file restore rm help version"
+    local cmds="init add commit log diff blame grep show status branch checkout merge revert cherry-pick tag remote push fetch pull cat-file restore rm help version"
 
     # refs read straight from the store, so completion works in any repo
-    local branches="" tags=""
+    local branches="" tags="" remotes=""
     if [[ -d .mygit/refs/heads ]]; then
         branches=$(ls .mygit/refs/heads 2>/dev/null)
     fi
     if [[ -d .mygit/tags ]]; then
         tags=$(ls .mygit/tags 2>/dev/null)
+    fi
+    if [[ -f .mygit/remotes ]]; then
+        # the remote table is "name<TAB>path" per line: name is column one
+        remotes=$(cut -f1 .mygit/remotes 2>/dev/null)
     fi
 
     case "$prev" in
@@ -49,6 +53,19 @@ _mygit()
                 COMPREPLY=($(compgen -W "--abort -m $tags $branches" -- "$cur"))
             fi
             return ;;
+        remote)
+            COMPREPLY=($(compgen -W "add remove -v $remotes" -- "$cur")); return ;;
+        push)
+            if [[ "${COMP_WORDS[COMP_CWORD-2]}" == "push" ]]; then
+                COMPREPLY=($(compgen -W "--force -f $remotes" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$branches $tags" -- "$cur"))
+            fi
+            return ;;
+        fetch)
+            COMPREPLY=($(compgen -W "$remotes" -- "$cur")); return ;;
+        pull)
+            COMPREPLY=($(compgen -W "$remotes" -- "$cur")); return ;;
     esac
 
     COMPREPLY=($(compgen -W "$cmds" -- "$cur"))

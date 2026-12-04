@@ -292,6 +292,15 @@ bool MyGit::merge(const string &name)
         cerr << "merge: '" << name << "' is not a branch here." << endl;
         return false;
     }
+    // the machinery below is shared with 'pull': pull fetches a remote
+    // and merges its tip through the exact same path
+    return merge_commit(read_file(ref_path(name)), name);
+}
+
+// the merge machinery, parameterized on the target commit and the label
+// that names it in output, conflict markers and the auto-commit message
+bool MyGit::merge_commit(const string &target, const string &label)
+{
     if (merge_in_progress())
     {
         cerr << "error: a merge is already in progress; resolve it with "
@@ -306,7 +315,6 @@ bool MyGit::merge(const string &name)
         return false;
     }
 
-    string target = read_file(ref_path(name));
     if (target == head)
     {
         cout << "Already up to date." << endl;
@@ -314,7 +322,7 @@ bool MyGit::merge(const string &name)
     }
     if (is_ancestor(target, head))
     {
-        cout << "Already up to date. (" << name << " is behind)" << endl;
+        cout << "Already up to date. (" << label << " is behind)" << endl;
         return true;
     }
     // nothing below moves files on a no-op, but a real merge must not
@@ -327,7 +335,7 @@ bool MyGit::merge(const string &name)
     }
     if (is_ancestor(head, target))
     {
-        // moving to the tip of <name> is a pure ff: the tree rewrite is
+        // moving to the tip of <label> is a pure ff: the tree rewrite is
         // the same code path checkout uses, then the ref moves
         Commit tip = load_commit_object(target);
         restore_tree(tip);
@@ -335,7 +343,7 @@ bool MyGit::merge(const string &name)
         cout << "Fast-forward" << endl;
         cout << "  " << head.substr(0, 7) << " -> " << term::yellow()
              << target.substr(0, 7) << term::reset()
-             << " (" << name << ")" << endl;
+             << " (" << label << ")" << endl;
         return true;
     }
 
@@ -446,7 +454,7 @@ bool MyGit::merge(const string &name)
                     continue;
                 }
                 merging::MergeResult m = merging::three_way(
-                    base_text, ours_text, theirs_text, "HEAD", name);
+                    base_text, ours_text, theirs_text, "HEAD", label);
                 write_file(qo, m.text);
                 const string mh = hash_content(m.text);
                 write_file(objects_dir + "/" + mh, m.text);
@@ -470,7 +478,7 @@ bool MyGit::merge(const string &name)
                 cout << term::red()
                      << "CONFLICT (rename/rename): " << old_path
                      << " renamed to " << qo << " in HEAD and " << qt
-                     << " in " << name << " respectively."
+                     << " in " << label << " respectively."
                      << " Both versions left in the tree."
                      << term::reset() << endl;
             }
@@ -493,7 +501,7 @@ bool MyGit::merge(const string &name)
                 // follows the rename and merges into the new name
                 const string ours_text = object_of(ours_c.files, q);
                 merging::MergeResult m = merging::three_way(
-                    base_text, ours_text, theirs_text, "HEAD", name);
+                    base_text, ours_text, theirs_text, "HEAD", label);
                 write_file(q, m.text);
                 const string mh = hash_content(m.text);
                 write_file(objects_dir + "/" + mh, m.text);
@@ -512,7 +520,7 @@ bool MyGit::merge(const string &name)
                 cout << term::red()
                      << "CONFLICT (rename/delete): " << old_path
                      << " renamed to " << q << " in HEAD, but deleted in "
-                     << name << ". Version HEAD left in the tree at " << q
+                     << label << ". Version HEAD left in the tree at " << q
                      << "." << term::reset() << endl;
             }
             continue;
@@ -537,7 +545,7 @@ bool MyGit::merge(const string &name)
             // we edited the old path, they moved the file: our edit merges
             // into the new name
             merging::MergeResult m = merging::three_way(
-                base_text, ours_text, theirs_text, "HEAD", name);
+                base_text, ours_text, theirs_text, "HEAD", label);
             write_file(q, m.text);
             error_code ec;
             fs::remove(old_path, ec);
@@ -559,8 +567,8 @@ bool MyGit::merge(const string &name)
             conflicts.push_back({"delete-rename", q});
             cout << term::red()
                  << "CONFLICT (rename/delete): " << old_path
-                 << " renamed to " << q << " in " << name
-                 << ", but deleted in HEAD. Version " << name
+                 << " renamed to " << q << " in " << label
+                 << ", but deleted in HEAD. Version " << label
                  << " left in the tree at " << q << "."
                  << term::reset() << endl;
         }
@@ -629,7 +637,7 @@ bool MyGit::merge(const string &name)
         const string ours_text = object_of(ours_c.files, path);
         const string theirs_text = object_of(theirs_c.files, path);
         merging::MergeResult m =
-            merging::three_way(base_text, ours_text, theirs_text, "HEAD", name);
+            merging::three_way(base_text, ours_text, theirs_text, "HEAD", label);
         write_file(path, m.text);
         const string merged_hash = hash_content(m.text);
         write_file(objects_dir + "/" + merged_hash, m.text);
@@ -653,13 +661,13 @@ bool MyGit::merge(const string &name)
         else if (item.first == "modify-delete")
             cout << term::red()
                  << "CONFLICT (modify/delete): " << item.second
-                 << " deleted in HEAD and modified in " << name
-                 << ". Version " << name << " left in the tree."
+                 << " deleted in HEAD and modified in " << label
+                 << ". Version " << label << " left in the tree."
                  << term::reset() << endl;
         else if (item.first == "delete-modify")
             cout << term::red()
                  << "CONFLICT (modify/delete): " << item.second
-                 << " modified in HEAD and deleted in " << name
+                 << " modified in HEAD and deleted in " << label
                  << ". Version HEAD left in the tree."
                  << term::reset() << endl;
     }
@@ -680,7 +688,7 @@ bool MyGit::merge(const string &name)
     cout << "Merge made by the three-way merge." << endl;
     // hook-free, like git: 'git merge' auto-commits without running
     // pre-commit; only an explicit 'mygit commit' passes through the gate
-    return commit_with_parents("Merge branch '" + name + "'", target, false);
+    return commit_with_parents("Merge branch '" + label + "'", target, false);
 }
 
 // back out of a conflicted merge: restore the pre-merge tree, clear the
