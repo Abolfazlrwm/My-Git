@@ -3,8 +3,9 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.14.0 adds the cherry-pick command
-    constexpr const char *VERSION = "1.14.0";
+    // keep in sync with the release tags; v1.15.0 adds local remotes:
+    // remote, push, fetch, pull
+    constexpr const char *VERSION = "1.15.0";
 }
 
 #endif

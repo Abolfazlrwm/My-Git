@@ -10,14 +10,15 @@ through it. The companion documents cover the other halves of the story:
 MyGit is deliberately a *library-less* C++17 program: no libgit2, no zlib,
 no bundled dependency — the SHA-256 implementation, the diff algorithm, the
 three-way merge and the blame walk are part of the tree. Everything lives
-in eleven source files and a handful of headers:
+in thirteen source files and a handful of headers:
 
 | File | Responsibility | ~LOC |
 | --- | --- | --- |
-| `src/main.cpp` | argv dispatch, exit codes, help text | ~260 |
-| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~150 |
-| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1360 |
-| `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~840 |
+| `src/main.cpp` | argv dispatch, exit codes, help text | ~370 |
+| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~220 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore, clone | ~1400 |
+| `src/Refs.cpp` | branches, tags, the three-way merge machinery, symbolic HEAD, ancestry walks | ~840 |
+| `src/Remotes.cpp` | the remote table, push (fast-forward + updateInstead), fetch, pull | ~630 |
 | `src/Revert.cpp` | the inverse-commit engine: the merge's roles remapped | ~260 |
 | `src/CherryPick.cpp` | the reapply engine: the merge's roles remapped the other way, plus `--abort` | ~330 |
 | `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |
@@ -37,6 +38,7 @@ flowchart TD
     M --> T["term namespace<br/>(Term.hpp)"]
     G --> O["object store + index<br/>(MyGit.cpp)"]
     G --> R["refs, tags, merge<br/>(Refs.cpp)"]
+    G --> RM["remotes: push/fetch/pull<br/>(Remotes.cpp)"]
     G --> S["stash stack<br/>(Stash.cpp)"]
     G --> B["blaming::blame<br/>(Blame.cpp)"]
     G --> GR["grepping::search<br/>(Grep.cpp)"]
@@ -243,6 +245,48 @@ flowchart TD
     TW --"clean"--> C["auto-commit <msg><br/>(cherry picked from hash)"]
     TW --"touching"--> K["markers + conflicts +<br/>CHERRY_PICK_HEAD, exit 1;<br/>add + commit -m or --abort"]
 ```
+
+## How remotes move history
+
+`src/Remotes.cpp` makes two repositories talk over filesystem paths — no
+network transport, no packing: objects travel as loose files exactly like
+`clone` copies them. The table in `.mygit/remotes` is `name<TAB>path` lines;
+every transport command re-validates that the path still holds a real
+`.mygit/` store before touching anything.
+
+```mermaid
+flowchart LR
+    P["push<br/>walk local DAG"] --"copy_commit_to:<br/>records + objects"--> RS["remote store"]
+    P --"ref move last,<br/>fast-forward only"--> RR["remote refs/heads/<branch>"]
+    P --"checked out?<br/>index==HEAD + clean disk<br/>else refuse"--> RW["remote worktree +<br/>index rewrite"]
+    RS2["remote store"] --"copy_commit_from:<br/>records + objects"--> F["fetch<br/>walk remote DAG"]
+    F --"tips"--> TR["refs/remotes/<remote>/<branch>"]
+    F --> PL["pull"] --> MC["merge_commit<br/>(Refs.cpp)"]
+```
+
+Three decisions worth naming:
+
+- **The ref moves last.** `push` copies every missing commit record and its
+  objects first; only then does it write the remote's ref. A push that dies
+  halfway leaves the remote's old tip intact — unreachable objects at worst,
+  never a ref pointing at nothing.
+- **Fast-forward is verified, not assumed.** The remote tip must be an
+  ancestor of the pushed tip, which requires that commit in the local store;
+  a tip the store has never seen refuses with fetch-first guidance instead
+  of guessing. `--force` skips the check and prints `(forced update)`.
+- **A checked-out remote follows the push** — the local-remote reading of
+  git's `receive.denyCurrentBranch=updateInstead`. The push refuses while
+  the remote's index does not match its HEAD or a touched path carries
+  uncommitted edits (the refusal names the file), then materializes the
+  pushed tree on the remote's disk and rewrites its index, so the other
+  side can commit immediately without a stale snapshot.
+
+`pull` deliberately reuses the merge machinery: after fetch records the
+remote's tips under `refs/remotes/<remote>/<branch>`, `pull` resolves the
+branch (argument, or the remote's HEAD) and calls `merge_commit` — the same
+parameterized function `mygit merge <branch>` runs — so fast-forward,
+auto-merge, conflict markers, `MERGE_HEAD`, `status` and `merge --abort`
+all behave identically to a local merge.
 
 ## Conventions worth keeping
 

@@ -4,6 +4,67 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.15.0] - 2026-12-04
+
+### Added
+
+- **Local remotes** — the README's first "Known limitations" line said
+  *"no network remotes: no push, pull or fetch"*; this release deletes
+  it. Repositories now talk to each other over filesystem paths, in
+  keeping with the zero-dependency philosophy: no network transport, no
+  packing — objects travel as loose files exactly like `clone` moves
+  them.
+  - **`remote add <name> <path>`** registers a local repository (the
+    path is validated to hold a real `.mygit/` store at add time, so a
+    typo fails here rather than halfway through a push); `mygit remote`
+    lists the names, `-v` adds their paths, `remote remove <name>`
+    forgets one and deletes the tracking refs it owned. The table lives
+    in `.mygit/remotes` as `name<TAB>path` lines, and `clone` leaves it
+    behind like every other piece of per-checkout config.
+  - **`push <remote> [branch|tag]`** walks the history the remote lacks
+    and copies those commit records plus their objects, then moves the
+    remote's ref last — a push that dies halfway leaves the remote's old
+    tip intact. Branch pushes are fast-forward only: a remote tip that
+    is not an ancestor refuses with the fetch-first guidance, and a tip
+    the local store cannot verify at all refuses the same way; `--force`
+    (or `-f`, anywhere in the argument list like git) overwrites and
+    says `(forced update)`. Tags travel through the same object copy and
+    are immutable by convention: a tag the remote holds elsewhere
+    refuses without `--force`.
+  - Pushing the branch a remote has **checked out** works like git's
+    `receive.denyCurrentBranch=updateInstead`: the push refuses while
+    that checkout is dirty (its index not matching its HEAD, or
+    uncommitted edits on any path the push would touch — the refusal
+    names the file), and once clean the pushed tree materializes on the
+    remote's disk and its index is rewritten to match, so nothing on
+    that side goes stale.
+  - **`fetch [remote]`** walks the remote's history the other way —
+    reading its commit records without copying them first — brings the
+    missing objects in, records each branch tip under
+    `.mygit/refs/remotes/<remote>/<branch>`, and prints git-style
+    `From <path>` / `old..new  branch -> remote/branch` lines only when
+    something actually moved. No argument fetches every configured
+    remote. The working tree and the local branches are never touched.
+  - **`pull <remote> [branch]`** is fetch plus the merge engine: the
+    branch comes from the argument or the remote's HEAD, and the fetched
+    tip merges through the exact `merge_commit` machinery `mygit merge`
+    runs — a branch that is behind fast-forwards, diverged histories
+    auto-merge with two parents under `Merge branch 'origin/master'`,
+    and touching edits surface as the familiar markers with
+    `origin/master` as the theirs label, resolvable and abortable like
+    any merge.
+- Help documents all four commands, bash completion offers them and
+  completes remote names from the table.
+- 70 new checks (507 → 577): the remote table round-trip and its
+  validations, push to an unborn remote as a new branch with the checkout
+  synced, fast-forward and up-to-date pushes, the dirty-checkout and
+  staged-index refusals leaving the remote's work untouched, the
+  fetch-first refusal, quiet fetches, fetch into tracking refs, pull
+  fast-forwarding / auto-merging with two parents / conflicting with
+  markers, tag pushes with the immutability refusal and the forced move,
+  loud forced branch pushes syncing the checkout, remote remove clearing
+  its tracking refs, and clone dropping the remote table.
+
 ## [1.14.0] - 2026-12-04
 
 ### Added
