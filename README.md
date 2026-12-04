@@ -117,9 +117,9 @@ nothing to commit, working tree clean
 | `blame <file> [rev]` | who last touched each line of the committed file; merges credit the branch commits, an optional branch/tag/commit looks back in time |
 | `status` | staged, unstaged and untracked changes |
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
-| `checkout <name>` | switch to a branch or tag, or detach at a commit |
+| `checkout <name>` | switch to a branch, tag or remote-tracking ref (`origin/master`), or detach at a commit |
 | `checkout -b <name>` | create a branch at HEAD and switch to it in one step |
-| `merge <branch>` | three-way merge when histories diverge, fast-forward otherwise; renames detected on both sides; clean results auto-commit with two parents |
+| `merge <ref>` | merge a branch, tag, remote-tracking ref or commit id; three-way when histories diverge, fast-forward otherwise; renames detected on both sides; clean results auto-commit with two parents, named `Merge branch/tag/remote-tracking branch/commit` by kind |
 | `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
 | `revert <hash\|tag>` | commit the inverse of one change: the commit's own edits get unwound on top of the current tree through the same three-way merge; clean reversals auto-commit as `Revert "<msg>"` with a single parent |
 | `revert -m 1 <hash>` | revert a merge commit: `-m 1` (or `-m 2`) picks which parent line to keep |
@@ -318,9 +318,8 @@ Saying this up front, since it is a learning project:
   falls back to a plain conflict rather than risking a swallowed copy.
 - Remotes are filesystem paths: no network transport, no packing —
   objects travel as loose files, so a push copies every missing object
-  byte for byte. One ref moves per push (no refspecs, no `--all`), fetch
-  brings the remote's branches but not its tags, and a fetched tip
-  merges through `pull` — `merge` still speaks branch names only.
+  byte for byte. One ref moves per push (no refspecs, no `--all`) and
+  fetch brings the remote's branches but not its tags.
 - `cherry-pick` walks paths, not renames — like `revert`: a picked commit
   that renamed a file lands as a delete of the old name plus an add of
   the new one, and a merge commit is picked through `-m` by taking one
@@ -372,7 +371,7 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 577 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 602 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
 revert, cherry-pick, grep, tag, restore, checkout, cat-file, remote, push,
 fetch, pull) plus the error paths (double init, missing

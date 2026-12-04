@@ -81,11 +81,14 @@ rejected at creation.
 
 ## Merge
 
-`merge <branch>` starts with reachability: if the target tip is reachable
-from HEAD the command reports "Already up to date"; if HEAD is reachable
-from the target, the branch fast-forwards — the same tree rewrite checkout
-does, then the ref moves. Every merge (fast-forward included) refuses when
-the working tree has unstaged changes; nothing gets overwritten quietly.
+`merge <ref>` starts by resolving the target through the same resolver
+everything else uses — branch, tag, remote-tracking ref
+(`origin/master`), then a commit id/prefix (HEAD included) — and then
+checks reachability: if the target tip is reachable from HEAD the command
+reports "Already up to date"; if HEAD is reachable from the target, the
+ref fast-forwards — the same tree rewrite checkout does, then the ref
+moves. Every merge (fast-forward included) refuses when the working tree
+has unstaged changes; nothing gets overwritten quietly.
 
 Diverged histories take the three-way path:
 
