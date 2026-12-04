@@ -16,7 +16,8 @@ all of the code first.
 ├── index        # staging area: path -> object hash, one entry per line
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
-├── conflicts    # unmerged paths of a conflicted merge or revert: "<kind> <path>" per line
+├── CHERRY_PICK_HEAD  # the picked commit id of a conflicted cherry-pick
+├── conflicts    # unmerged paths of a conflicted merge, revert or cherry-pick: "<kind> <path>" per line
 ├── stash        # parked working trees: one stash-commit id per line, newest first
 └── hooks/       # user scripts: pre-commit gates a commit, post-commit observes it
 ```
@@ -163,6 +164,26 @@ section, `add`/`rm` resolve entries, and `commit` (now guarding every
 unresolved conflict, merge or revert) refuses until the list is empty.
 For a merge commit, `-m 1` or `-m 2` picks the parent line; refusing
 without it and rejecting `-m` on a non-merge matches git.
+
+## Cherry-pick
+
+`mygit cherry-pick <rev>` is the same merge loop with the roles remapped
+the other way (base = the picked commit's parent, ours = HEAD, theirs =
+the picked commit), so exactly that commit's edits land on top of the
+current tree. Paths the commit never touched keep whatever HEAD carries —
+the `base == theirs` guard means a file HEAD never saw is out of scope,
+not "deleted". A clean pick stages the result and auto-commits hook-free
+as `<original message> (cherry picked from <hash>)` — git's provenance
+trailer, flattened to the single line this commit format holds. A
+conflicted pick writes the shared `conflicts` file plus one new piece of
+state, `.mygit/CHERRY_PICK_HEAD` (the picked commit id): `status` reports
+it (`You are currently cherry-picking commit <hash>.`), the resolution
+flow is the revert's — `add`/`rm` each path, then `commit -m` a
+single-parent commit, which clears the marker — and `cherry-pick --abort`
+restores the pre-pick tree and removes the marker, refusing first when
+the tree carries changes the pick did not put there. A merge commit is
+picked through `-m 1`/`-m 2` like revert; `clone` leaves the marker
+behind with the rest of the runtime state.
 
 ## Stash
 

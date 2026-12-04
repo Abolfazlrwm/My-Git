@@ -26,6 +26,8 @@ void print_help()
     cout << "  merge --abort         back out of a conflicted merge\n";
     cout << "  revert <hash|tag>     inverse commit that undoes one change\n";
     cout << "  revert -m 1 <hash>    revert one parent line of a merge commit\n";
+    cout << "  cherry-pick <hash>    reapply one commit's change on top of HEAD\n";
+    cout << "  cherry-pick --abort   back out of a conflicted cherry-pick\n";
     cout << "  grep <pattern> [pre]  literal search over tracked files, path:line:text\n";
     cout << "  tag [name [hash]]     list tags, or tag a commit\n";
     cout << "  tag -d <name>         delete a tag\n";
@@ -170,6 +172,44 @@ int main(int argc, char *argv[])
         }
         else
             ok = git.revert(target, mainline);
+    }
+    else if (cmd == "cherry-pick")
+    {
+        // forms: cherry-pick <rev> | cherry-pick -m 1|2 <rev> | --abort
+        if (argc > 2 && string(argv[2]) == "--abort")
+        {
+            ok = git.cherry_pick_abort();
+        }
+        else
+        {
+            int mainline = 0;
+            string target;
+            bool bad = false;
+            if (argc > 2 && string(argv[2]) == "-m")
+            {
+                if (argc > 4 && (string(argv[3]) == "1" || string(argv[3]) == "2"))
+                {
+                    mainline = argv[3][0] - '0';
+                    target = argv[4];
+                }
+                else
+                    bad = true;
+            }
+            else if (argc > 2)
+                target = argv[2];
+            else
+                bad = true;
+
+            if (bad)
+            {
+                cerr << "error: usage 'mygit cherry-pick <commit|tag>'; "
+                     << "pass -m 1 or -m 2 to pick a merge commit's line, "
+                     << "or --abort to back out of a conflicted pick." << endl;
+                ok = false;
+            }
+            else
+                ok = git.cherry_pick(target, mainline);
+        }
     }
     else if (cmd == "grep")
     {

@@ -1594,6 +1594,178 @@ check "the empty-pattern refusal explains itself" "empty pattern" "$out"
 "$MYGIT" commit -m "grep battery" >/dev/null
 out=$("$MYGIT" help 2>&1); check "help documents grep" "grep <pattern>" "$out"
 
+# ---- cherry-pick: reapply one commit's change ---------------------------
+# master edits a line after the branch forked; the pick lands exactly
+# that edit on top of the branch's independent work
+printf 'p1\np2\np3\n' > pick.txt
+"$MYGIT" add pick.txt >/dev/null
+"$MYGIT" commit -m "pick base" >/dev/null
+"$MYGIT" checkout -b picker >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'p1\nP2\np3\n' > pick.txt
+"$MYGIT" add pick.txt >/dev/null
+"$MYGIT" commit -m "pick edit lands" >/dev/null
+pick_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" checkout picker >/dev/null
+echo picker-only > picker-file.txt
+"$MYGIT" add picker-file.txt >/dev/null
+"$MYGIT" commit -m "picker work" >/dev/null
+pick_log_before=$("$MYGIT" log --oneline | grep -c '^\* ')
+
+"$MYGIT" cherry-pick "$pick_id" >/dev/null 2>&1; rc=$?; expect_ok "clean cherry-pick exits zero" "$rc"
+check_file "cherry-pick applied the picked edit" "pick.txt"
+check_file "the branch's independent work survived the pick" "picker-file.txt"
+out=$(cat pick.txt)
+check "pick content is the picked version" "P2" "$out"
+out=$("$MYGIT" log --oneline 2>&1)
+check "pick commit keeps the original message and names the source" \
+    "pick edit lands (cherry picked from" "$out"
+pick_log_after=$(grep -c '^\* ' <<<"$out")
+check "cherry-pick adds exactly one commit" "$((pick_log_before + 1))" "$pick_log_after"
+out=$("$MYGIT" show HEAD 2>&1)
+parents=$(grep -c '^parent ' <<<"$out")
+check "pick commit has a single parent" "1" "$parents"
+out=$("$MYGIT" status 2>&1)
+check "clean pick leaves the tree clean" "nothing added to commit" "$out"
+
+# the same commit picked again has nothing left to apply
+"$MYGIT" cherry-pick "$pick_id" >/dev/null 2>&1; rc=$?
+expect_fail "re-picking an applied edit exits nonzero" "$rc"
+out=$("$MYGIT" cherry-pick "$pick_id" 2>&1)
+check "the nothing-to-pick verdict explains itself" "Nothing to pick" "$out"
+
+# picking an add brings the file over; picking a delete removes it again
+"$MYGIT" checkout master >/dev/null
+echo brand-new > picked-add.txt
+"$MYGIT" add picked-add.txt >/dev/null
+"$MYGIT" commit -m "picked add" >/dev/null
+add_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" rm picked-add.txt >/dev/null
+"$MYGIT" commit -m "picked delete" >/dev/null
+del_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" checkout picker >/dev/null
+"$MYGIT" cherry-pick "$add_id" >/dev/null 2>&1; rc=$?
+expect_ok "pick of an add exits zero" "$rc"
+check_file "pick of an add materialized the file" "picked-add.txt"
+"$MYGIT" cherry-pick "$del_id" >/dev/null 2>&1; rc=$?
+expect_ok "pick of a delete exits zero" "$rc"
+check_missing "pick of a delete removed the file" "picked-add.txt"
+"$MYGIT" cherry-pick "$del_id" >/dev/null 2>&1; rc=$?
+expect_fail "re-picking the delete has nothing left to apply" "$rc"
+
+# a merge commit refuses to be picked without -m; -m takes one line
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" checkout -b pick-side >/dev/null
+echo side-pick > side-pick.txt
+"$MYGIT" add side-pick.txt >/dev/null
+"$MYGIT" commit -m "side pick commit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+echo main-pick > main-pick.txt
+"$MYGIT" add main-pick.txt >/dev/null
+"$MYGIT" commit -m "main pick commit" >/dev/null
+"$MYGIT" merge pick-side >/dev/null 2>&1
+merge_pick_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" cherry-pick "$merge_pick_id" >/dev/null 2>&1; rc=$?
+expect_fail "merge pick without -m refused" "$rc"
+out=$("$MYGIT" cherry-pick "$merge_pick_id" 2>&1)
+check "merge pick refusal explains -m" "pass -m 1 (or -m 2)" "$out"
+"$MYGIT" cherry-pick -m 3 "$merge_pick_id" >/dev/null 2>&1; rc=$?
+expect_fail "-m 3 is a usage error" "$rc"
+out=$("$MYGIT" cherry-pick -m 3 "$merge_pick_id" 2>&1)
+check "-m 3 refusal explains usage" "usage 'mygit cherry-pick" "$out"
+
+# -m 2 onto the side line carries the first parent's work across
+"$MYGIT" checkout pick-side >/dev/null
+"$MYGIT" cherry-pick -m 2 "$merge_pick_id" >/dev/null 2>&1; rc=$?
+expect_ok "merge pick with -m 2 exits zero" "$rc"
+check_file "-m 2 pick carried the other parent's file" "main-pick.txt"
+out=$("$MYGIT" log --oneline | head -1)
+check "-m 2 pick keeps the merge message" \
+    "Merge branch 'pick-side' (cherry picked from" "$out"
+out=$("$MYGIT" show HEAD 2>&1)
+parents=$(grep -c '^parent ' <<<"$out")
+check "-m 2 pick has a single parent" "1" "$parents"
+# the first parent's line is fully carried now: nothing left to take
+"$MYGIT" cherry-pick -m 1 "$merge_pick_id" >/dev/null 2>&1; rc=$?
+expect_fail "-m 1 of a fully carried line reports nothing to pick" "$rc"
+
+# a touching edit on both sides conflicts honestly; --abort backs out
+"$MYGIT" checkout picker >/dev/null
+"$MYGIT" checkout -b pick-clash >/dev/null
+printf 'c1\nc2\nc3\n' > clash-pick.txt
+"$MYGIT" add clash-pick.txt >/dev/null
+"$MYGIT" commit -m "clash pick base" >/dev/null
+clash_base_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+# master receives the shared file through a pick of its own, then both
+# sides edit the same line
+"$MYGIT" checkout master >/dev/null
+"$MYGIT" cherry-pick "$clash_base_id" >/dev/null 2>&1; rc=$?
+expect_ok "seeding the other branch via a pick exits zero" "$rc"
+printf 'c1\nMAIN-EDIT\nc3\n' > clash-pick.txt
+"$MYGIT" add clash-pick.txt >/dev/null
+"$MYGIT" commit -m "clash main edit" >/dev/null
+main_clash_id=$("$MYGIT" log --oneline | awk 'NR==1{print $2}')
+"$MYGIT" checkout pick-clash >/dev/null
+printf 'c1\nSIDE-EDIT\nc3\n' > clash-pick.txt
+"$MYGIT" add clash-pick.txt >/dev/null
+"$MYGIT" commit -m "clash side edit" >/dev/null
+"$MYGIT" cherry-pick "$main_clash_id" >/dev/null 2>&1; rc=$?
+expect_fail "conflicted cherry-pick exits nonzero" "$rc"
+out=$(cat clash-pick.txt)
+check "pick conflict carries ours marker" "<<<<<<< HEAD" "$out"
+check "the picked side's line is in the markers" "MAIN-EDIT" "$out"
+check "ours content inside the conflict" "SIDE-EDIT" "$out"
+out=$("$MYGIT" status 2>&1)
+check "status lists the unmerged pick path" "Unmerged paths:" "$out"
+check "status names the cherry-pick in progress" \
+    "You are currently cherry-picking commit" "$out"
+check "non-merge conflict points at commit -m" "'mygit commit -m' the result" "$out"
+"$MYGIT" commit -m "too early" >/dev/null 2>&1; rc=$?
+expect_fail "commit refused mid-pick-conflict" "$rc"
+
+# --abort backs the whole pick out; state is gone either way
+"$MYGIT" cherry-pick --abort >/dev/null 2>&1; rc=$?
+expect_ok "cherry-pick --abort exits zero" "$rc"
+out=$(cat clash-pick.txt)
+check "abort restored the branch's line" "SIDE-EDIT" "$out"
+out=$("$MYGIT" status 2>&1)
+check "abort leaves nothing staged" "nothing added to commit" "$out"
+check_missing "abort cleared the pick state" ".mygit/CHERRY_PICK_HEAD"
+"$MYGIT" cherry-pick --abort >/dev/null 2>&1; rc=$?
+expect_fail "abort with no pick in progress refused" "$rc"
+out=$("$MYGIT" cherry-pick --abort 2>&1)
+check "the abort refusal explains itself" "no cherry-pick in progress" "$out"
+
+# redo the pick, resolve by hand; the resolution commit is single-parent
+"$MYGIT" cherry-pick "$main_clash_id" >/dev/null 2>&1
+printf 'c1\nRESOLVED\nc3\n' > clash-pick.txt
+"$MYGIT" add clash-pick.txt >/dev/null
+"$MYGIT" commit -m "resolve pick" >/dev/null 2>&1; rc=$?
+expect_ok "resolve commit after conflicted pick" "$rc"
+out=$("$MYGIT" show HEAD 2>&1)
+parents=$(grep -c '^parent ' <<<"$out")
+check "pick resolution has a single parent" "1" "$parents"
+check_missing "resolved pick leaves no state file" ".mygit/CHERRY_PICK_HEAD"
+check_missing "resolved pick leaves no conflicts file" ".mygit/conflicts"
+
+# guards: dirty tree, bad revision, -m on a plain commit
+printf 'c1\nUNTIDY\nc3\n' > clash-pick.txt
+"$MYGIT" cherry-pick "$add_id" >/dev/null 2>&1; rc=$?
+expect_fail "cherry-pick on a dirty tree refused" "$rc"
+out=$("$MYGIT" cherry-pick "$add_id" 2>&1)
+check "the dirty-tree refusal explains itself" "commit or 'mygit restore' them first" "$out"
+"$MYGIT" restore clash-pick.txt >/dev/null
+"$MYGIT" cherry-pick no-such-thing >/dev/null 2>&1; rc=$?
+expect_fail "pick of a bad revision refused" "$rc"
+out=$("$MYGIT" cherry-pick no-such-thing 2>&1)
+check "bad revision explains itself" "bad revision" "$out"
+"$MYGIT" cherry-pick -m 1 "$pick_id" >/dev/null 2>&1; rc=$?
+expect_fail "-m on a non-merge refused" "$rc"
+out=$("$MYGIT" cherry-pick -m 1 "$pick_id" 2>&1)
+check "non-merge -m refusal explains" "-m makes no sense" "$out"
+out=$("$MYGIT" help 2>&1)
+check "help documents cherry-pick" "cherry-pick <hash>" "$out"
+
 # ---- exit codes --------------------------------------------------------
 # errors must be visible to scripts, not just printed
 "$MYGIT" status >/dev/null 2>&1; rc=$?; expect_ok "status exits zero" "$rc"

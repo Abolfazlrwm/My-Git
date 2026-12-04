@@ -55,6 +55,15 @@ public:
     // side of a merge commit to unwind (1 or 2); 0 = no -m given
     bool revert(const std::string &name, int mainline = 0);
 
+    // 'cherry-pick': reapply one commit's change on top of HEAD through
+    // the same three-way merge revert uses, roles remapped - base is the
+    // commit's parent, theirs is the commit itself. mainline picks which
+    // side of a merge commit to take (1 or 2); 0 = no -m given
+    bool cherry_pick(const std::string &name, int mainline = 0);
+    // 'cherry-pick --abort': back out of a conflicted pick, restoring the
+    // pre-pick tree; refuses when unrelated work would be lost
+    bool cherry_pick_abort();
+
     // 'grep': literal fixed-string search over the tracked working tree;
     // engine lives in src/Grep.cpp. The optional prefix narrows the walk
     // to the paths that start with it. Returns whether anything matched
@@ -89,6 +98,10 @@ private:
     const std::string ignore_file = ".mygitignore";
     const std::string merge_head_file = ".mygit/MERGE_HEAD";
     const std::string conflicts_file = ".mygit/conflicts";
+    // a conflicted cherry-pick parks the picked commit id here until the
+    // resolution commit lands or the pick is aborted; a clean pick never
+    // creates it
+    const std::string cherry_pick_file = ".mygit/CHERRY_PICK_HEAD";
     const std::string stash_file = ".mygit/stash";
     const std::string hooks_dir = ".mygit/hooks";
 

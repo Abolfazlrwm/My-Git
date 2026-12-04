@@ -4,6 +4,60 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.14.0] - 2026-12-04
+
+### Added
+
+- **`cherry-pick <hash|tag>`** — the mirror of `revert`: where revert
+  unwinds one commit's edits, cherry-pick carries them somewhere new —
+  copying a fix from a feature branch onto `master` without merging the
+  branch, or back-porting one to an older line. The three-way merge
+  engine runs with its roles remapped (base = the picked commit's
+  parent, ours = HEAD, theirs = the picked commit), so exactly that
+  commit's edits land on top of the current tree: one-sided adds,
+  deletes and edits apply straight through, independent edits around
+  them combine through the textual merge, and touching edits leave
+  git-style markers. Paths the commit never touched keep whatever HEAD
+  carries — the `base == theirs` guard means a file HEAD never saw is
+  out of scope, not "deleted".
+- A clean pick auto-commits hook-free (like the merge commit) under the
+  original message with git's provenance trailer flattened to the single
+  line this commit format holds: `<message> (cherry picked from <hash>)`.
+  Picking a commit HEAD already carries reports `Nothing to pick` and
+  exits 1 instead of duplicating anything, and a merge commit is picked
+  through `-m 1`/`-m 2` with the same refusal contract revert keeps.
+- A conflicted pick writes the shared `conflicts` file plus one new
+  piece of state, `.mygit/CHERRY_PICK_HEAD` (the picked commit id).
+  `status` announces the state (`You are currently cherry-picking commit
+  <hash>.`), lists the `Unmerged paths:` section and points at
+  `commit -m`; the resolution commit is single-parent and clears the
+  marker on its way out. **`cherry-pick --abort`** backs the whole pick
+  out — HEAD's snapshot returns, files the pick brought in leave the
+  disk, the marker goes with them — and refuses both when no pick is in
+  progress and when the tree carries changes the pick did not put there,
+  so nothing unrelated is ever discarded. `clone` leaves the marker
+  behind like every other piece of runtime state.
+- Help documents both forms, bash completion offers `--abort`, `-m`,
+  tags and branches after `cherry-pick`, and the guard rails match the
+  family: dirty tree refused, bad revision refused, `-m` on a non-merge
+  refused, a second cherry-pick refused while one is unresolved.
+
+### Tests
+
+- 50 new checks (457 → 507): a clean pick landing exactly the picked
+  edit on top of independent branch work (content, message trailer,
+  single parent, exactly one new commit, clean tree), re-picking an
+  applied edit and a fully-applied delete both reporting
+  `Nothing to pick`, add and delete picks materializing and removing the
+  file, a merge commit refusing without `-m`, `-m 3` as a usage error,
+  `-m 2` carrying the other parent's work across with the merge message
+  kept, a conflicted pick through markers, `Unmerged paths:`, the
+  status announcement and the mid-conflict commit refusal, `--abort`
+  restoring the branch's line and clearing state (plus its no-op
+  refusal), the resolution commit leaving no `CHERRY_PICK_HEAD` and no
+  `conflicts` behind, and every guard (dirty tree, bad revision, `-m`
+  on a non-merge).
+
 ## [1.13.0] - 2026-12-03
 
 ### Added

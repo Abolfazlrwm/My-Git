@@ -19,6 +19,7 @@ in eleven source files and a handful of headers:
 | `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore | ~1360 |
 | `src/Refs.cpp` | branches, tags, merge, symbolic HEAD, ancestry walks | ~840 |
 | `src/Revert.cpp` | the inverse-commit engine: the merge's roles remapped | ~260 |
+| `src/CherryPick.cpp` | the reapply engine: the merge's roles remapped the other way, plus `--abort` | ~330 |
 | `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |
 | `src/Blame.cpp` | the blame engine plus the `blame` command layer | ~320 |
 | `src/Grep.cpp` | literal search over the tracked working tree: engine plus command layer | ~130 |
@@ -203,6 +204,44 @@ flowchart TD
     P2 --> TW
     TW --"clean"--> C["auto-commit Revert <msg>"]
     TW --"touching"--> K["markers + conflicts file,<br/>exit 1; add + commit -m resolves"]
+```
+
+## How cherry-pick re-applies through the same engine
+
+`cherry-pick` (`src/CherryPick.cpp`) is revert's mirror: the same merge
+loop with the roles remapped the other way, so the two commands share
+one engine and its semantics stay symmetric:
+
+1. **Resolve** the revision the same way revert does; a merge commit
+   refuses without `-m` and takes the chosen parent line as the base.
+2. **The remapped three-way**: base = the picked commit's parent, ours
+   = HEAD, theirs = the picked commit. The per-path rules are the
+   merge's: paths the commit never touched (`base == theirs`) keep
+   whatever HEAD carries — including staying absent — one-sided edits
+   apply, independent edits on the same file feed the textual
+   `merging::three_way()`, and touching edits conflict with the same
+   markers, theirs labeled with the picked commit's short hash.
+3. **Verdict.** A clean pick stages and auto-commits hook-free as the
+   original message with a `(cherry picked from <hash7>)` trailer. A
+   conflicted pick writes the shared `conflicts` file plus
+   `.mygit/CHERRY_PICK_HEAD`; `status` names the state, the resolution
+   is `add` + `commit -m` (single parent — the marker leaves with that
+   commit), and `cherry-pick --abort` restores the pre-pick tree,
+   refusing when unrelated work would be lost.
+
+```mermaid
+flowchart TD
+    A["cherry-pick <rev>"] --> B{"merge in progress<br/>or dirty tree?"}
+    B --"yes"--> REF["refuse, say what to do next"]
+    B --"no"--> R["resolve_target: branch, tag, hash"]
+    R --> M{"merge commit?"}
+    M --"yes, no -m"--> NOM["refuse: pass -m 1 (or -m 2)"]
+    M --"yes, -m N"--> P["base = chosen mainline"]
+    M --"plain commit"--> P2["base = first parent"]
+    P --> TW["per path: base=parent,<br/>ours=HEAD, theirs=commit"]
+    P2 --> TW
+    TW --"clean"--> C["auto-commit <msg><br/>(cherry picked from hash)"]
+    TW --"touching"--> K["markers + conflicts +<br/>CHERRY_PICK_HEAD, exit 1;<br/>add + commit -m or --abort"]
 ```
 
 ## Conventions worth keeping
