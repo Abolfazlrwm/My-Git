@@ -1142,7 +1142,7 @@ check "untouched conflict lines keep the base" "$r0" "$(sed -n '1p' <<<"$out")"
 # guards and exit codes
 "$MYGIT" blame ghost.txt >/dev/null 2>&1; rc=$?; expect_fail "blame of an untracked file exits nonzero" "$rc"
 out=$("$MYGIT" blame ghost.txt 2>&1); check "blame names the missing file" "not tracked by HEAD" "$out"
-out=$("$MYGIT" blame story.txt no-such-rev 2>&1); check "blame rejects a bad revision" "not a branch, a tag or a commit" "$out"
+out=$("$MYGIT" blame story.txt no-such-rev 2>&1); check "blame rejects a bad revision" "not a branch, a tag, a remote-tracking ref or a commit" "$out"
 "$MYGIT" blame story.txt >/dev/null 2>&1; rc=$?; expect_ok "blame exits zero" "$rc"
 
 # drift: blame reads committed content and says so - the note goes to
@@ -1917,7 +1917,7 @@ printf 'local side\n' > side.txt
 "$MYGIT" pull origin >/dev/null 2>&1; rc=$?
 expect_ok "diverged pull merges cleanly" "$rc"
 out=$("$MYGIT" log --oneline | head -1)
-check "the pull commit names the remote" "Merge branch 'origin/master'" "$out"
+check "the pull commit names the remote" "Merge remote-tracking branch 'origin/master'" "$out"
 out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent")
 check "the pull commit has two parents" "2" "$out"
 "$MYGIT" push origin >/dev/null 2>&1; rc=$?
@@ -1988,7 +1988,116 @@ rm -rf lab-clone
 expect_ok "cloning a repo with remotes succeeds" "$rc"
 check_missing "clone drops the remote table" "lab-clone/.mygit/remotes"
 
+# ---------- merge speaks every ref (issue #12) ----------
+# resolve_target grew a remote layer (branch -> tag -> remote -> commit)
+# and merge now runs through it, so a tag, a remote-tracking ref or a
+# commit id merges like a branch. Labels and auto-commit messages name
+# the kind, the way git phrases them.
+"$MYGIT" fetch >/dev/null 2>&1 # repopulate the tracking refs after remote remove
+
+# the no-ops keep their shapes, whatever kind the target is
+# first a local commit, so the shipped tag sits strictly behind HEAD
+printf 'ahead of the tag\n' > ahead.txt
+"$MYGIT" add ahead.txt >/dev/null
+"$MYGIT" commit -m "ahead" >/dev/null
+out=$("$MYGIT" merge shipped 2>&1)
+check "a behind tag merges as up to date" "Already up to date. (shipped is behind)" "$out"
+out=$("$MYGIT" merge HEAD 2>&1)
+check "merging HEAD is a no-op" "Already up to date." "$out"
+
+# a tag ahead fast-forwards like a branch ahead
+"$MYGIT" checkout -b ff-tag-side >/dev/null
+printf 'tagged forward\n' > tagff.txt
+"$MYGIT" add tagff.txt >/dev/null
+"$MYGIT" commit -m "tag me" >/dev/null
+"$MYGIT" tag ff-tag >/dev/null
+"$MYGIT" checkout master >/dev/null
+out=$("$MYGIT" merge ff-tag 2>&1); rc=$?
+expect_ok "a tag ahead fast-forwards" "$rc"
+check "the fast-forward output names the ids" "Fast-forward" "$out"
+check "the fast-forwarded tag content lands" "tagged forward" "$(cat tagff.txt)"
+
+# a diverged tag merges clean, and the auto-commit names the tag
+"$MYGIT" checkout -b div-tag-side >/dev/null
+printf 'tag side\n' > divtag.txt
+"$MYGIT" add divtag.txt >/dev/null
+"$MYGIT" commit -m "tag side" >/dev/null
+"$MYGIT" tag div-tag >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'master side\n' > divmaster.txt
+"$MYGIT" add divmaster.txt >/dev/null
+"$MYGIT" commit -m "master side" >/dev/null
+out=$("$MYGIT" merge div-tag 2>&1); rc=$?
+expect_ok "a diverged tag merges clean" "$rc"
+out=$("$MYGIT" log --oneline | head -1)
+check "the tag merge commit names the tag" "Merge tag 'div-tag'" "$out"
+
+# a commit id (and its prefix) merges; the auto-commit carries the full id
+"$MYGIT" checkout -b id-side >/dev/null
+printf 'id side\n' > idside.txt
+"$MYGIT" add idside.txt >/dev/null
+"$MYGIT" commit -m "id side" >/dev/null
+cid=$(cat .mygit/refs/heads/id-side) # the full id the merge commit must name
+"$MYGIT" checkout master >/dev/null
+printf 'master id\n' > idmaster.txt
+"$MYGIT" add idmaster.txt >/dev/null
+"$MYGIT" commit -m "master id" >/dev/null
+out=$("$MYGIT" merge "${cid:0:8}" 2>&1); rc=$?
+expect_ok "a commit id prefix merges clean" "$rc"
+out=$("$MYGIT" log --oneline | head -1)
+check "the commit merge names the full id" "Merge commit '$cid'" "$out"
+out=$("$MYGIT" show HEAD 2>&1 | grep -c "^parent")
+check "the commit merge has two parents" "2" "$out"
+
+# merge speaks remote-tracking refs directly - no pull required
+(cd origin && printf 'track merge\n' > trackme.txt \
+    && "$MYGIT" add trackme.txt >/dev/null && "$MYGIT" commit -m "track me" >/dev/null)
+"$MYGIT" fetch >/dev/null 2>&1
+printf 'local track\n' > localtrack.txt
+"$MYGIT" add localtrack.txt >/dev/null
+"$MYGIT" commit -m "local track" >/dev/null
+out=$("$MYGIT" merge origin/master 2>&1); rc=$?
+expect_ok "merge speaks a remote-tracking ref" "$rc"
+out=$("$MYGIT" log --oneline | head -1)
+check "the tracking-ref merge names the remote" "Merge remote-tracking branch 'origin/master'" "$out"
+
+# touching edits through a tracking ref conflict with the same labels pull uses
+(cd origin && printf 'origin wins\n' > clash.txt \
+    && "$MYGIT" add clash.txt >/dev/null && "$MYGIT" commit -m "origin clash" >/dev/null)
+"$MYGIT" fetch >/dev/null 2>&1
+printf 'local wins\n' > clash.txt
+"$MYGIT" add clash.txt >/dev/null
+"$MYGIT" commit -m "local clash" >/dev/null
+out=$("$MYGIT" merge origin/master 2>&1); rc=$?
+expect_fail "a touching tracking-ref merge conflicts" "$rc"
+check "the merge conflict carries markers" "<<<<<<< HEAD" "$(cat clash.txt)"
+check "the merge conflict names the tracking ref" ">>>>>>> origin/master" "$(cat clash.txt)"
+"$MYGIT" merge --abort >/dev/null 2>&1
+check_missing "the abort left no merge state" ".mygit/MERGE_HEAD"
+
+# the free upgrades: every resolve_target caller takes tracking refs now
+out=$("$MYGIT" checkout origin/master 2>&1); rc=$?
+expect_ok "checkout detaches at a tracking ref" "$rc"
+check "checkout names the tracking ref" "remote-tracking ref: origin/master" "$out"
+"$MYGIT" checkout master >/dev/null
+out=$("$MYGIT" show origin/master 2>&1)
+check "show accepts a tracking ref" "origin clash" "$out"
+out=$("$MYGIT" blame trackme.txt origin/master 2>&1)
+check "blame accepts a tracking ref" "track merge" "$out"
+
+# the refusal names every accepted form
+out=$("$MYGIT" merge no/such-ref 2>&1); rc=$?
+expect_fail "merging an unknown ref refuses" "$rc"
+check "the merge refusal lists every accepted form" \
+    "not a branch, a tag, a remote-tracking ref or a commit" "$out"
+out=$("$MYGIT" checkout no/such-ref 2>&1); rc=$?
+expect_fail "checkout of an unknown ref refuses" "$rc"
+check "the checkout refusal lists every accepted form" \
+    "not a branch, a tag, a remote-tracking ref or a commit" "$out"
+
+# help says the merge line takes any ref now
 out=$("$MYGIT" help 2>&1)
+check "help documents the merge ref forms" "merge <ref>" "$out"
 check "help documents push" "push <remote>" "$out"
 check "help documents fetch" "fetch" "$out"
 check "help documents pull" "pull <remote>" "$out"
