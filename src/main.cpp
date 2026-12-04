@@ -20,9 +20,11 @@ void print_help()
     cout << "  show <hash|tag>       inspect a single commit\n";
     cout << "  status                show staged, unstaged and untracked changes\n";
     cout << "  branch [name]         list branches, or create one\n";
-    cout << "  checkout <name|hash>  switch to a branch/tag, or detach at a commit\n";
+    cout << "  checkout <name|hash>  switch to a branch/tag/remote ref, or detach at\n"
+         << "                        a commit\n";
     cout << "  checkout -b <name>    create a branch at HEAD and switch to it\n";
-    cout << "  merge <branch>        merge another branch (three-way on divergence)\n";
+    cout << "  merge <ref>           merge a branch, tag, remote-tracking ref or\n"
+         << "                        commit id (three-way on divergence)\n";
     cout << "  merge --abort         back out of a conflicted merge\n";
     cout << "  revert <hash|tag>     inverse commit that undoes one change\n";
     cout << "  revert -m 1 <hash>    revert one parent line of a merge commit\n";

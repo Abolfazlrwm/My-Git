@@ -625,5 +625,5 @@ bool MyGit::pull(const string &remote, const string &branch)
         return false;
     }
 
-    return merge_commit(tip, remote + "/" + ref);
+    return merge_commit(tip, remote + "/" + ref, "remote");
 }

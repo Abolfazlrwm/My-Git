@@ -179,10 +179,14 @@ private:
     bool is_ancestor(const std::string &ancestor, const std::string &from);
     std::string merge_base(const std::string &a, const std::string &b);
     bool working_tree_dirty();
-    // the machinery behind 'mygit merge <branch>', parameterized on the
-    // target commit and its display label so pull can merge a fetched
-    // tip through the exact same code path
-    bool merge_commit(const std::string &target, const std::string &label);
+    // the machinery behind 'mygit merge <ref>', parameterized on the
+    // target commit, its display label and the ref kind, so pull can
+    // merge a fetched tip through the exact same code path
+    // kind names the ref family the target came from ("branch", "tag",
+    // "remote", "commit") and shapes the auto-commit message; everything
+    // else - markers, abort, guards - is identical across kinds
+    bool merge_commit(const std::string &target, const std::string &label,
+                      const std::string &kind = "branch");
 
     // .mygitignore matching
     bool is_ignored(const std::string &path);

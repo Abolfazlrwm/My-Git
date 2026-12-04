@@ -47,7 +47,7 @@ bool MyGit::revert(const string &name, int mainline)
     if (target.empty())
     {
         cerr << "error: bad revision '" << name << "'; revert wants a branch, "
-             << "a tag or a commit id/prefix." << endl;
+             << "a tag, a remote-tracking ref or a commit id/prefix." << endl;
         return false;
     }
 

@@ -76,8 +76,13 @@ string MyGit::current_branch()
     return "";
 }
 
-// resolution order used by checkout and show: branch, then tag, then a
-// commit id/prefix. kind tells the caller which one matched.
+// resolution order used by checkout, show, blame, cherry-pick, revert,
+// diff and (since v1.16) merge: branch, then tag, then a remote-tracking
+// ref, then a commit id/prefix. kind tells the caller which one matched.
+// The first two namespaces can never collide with the third:
+// valid_ref_name rejects '/' outright, so a branch or tag named
+// origin/master is unrepresentable and a slash-containing name can only
+// ever match this layer.
 string MyGit::resolve_target(const string &name, string &kind)
 {
     kind.clear();
@@ -90,6 +95,29 @@ string MyGit::resolve_target(const string &name, string &kind)
     {
         kind = "tag";
         return read_file(tags_dir + "/" + name);
+    }
+    // remote-tracking refs: origin/master names
+    // .mygit/refs/remotes/origin/master. Branch, tag and remote names all
+    // pass valid_ref_name, which rejects '/' outright, so a tracking ref
+    // is always exactly one <remote>/<branch> pair - the first '/' splits
+    // it, and anything else here falls through to commit-id resolution.
+    if (name.find('/') != string::npos)
+    {
+        const size_t pos = name.find('/');
+        const string remote = name.substr(0, pos);
+        const string branch = name.substr(pos + 1);
+        const string path = remote_refs_dir + "/" + remote + "/" + branch;
+        if (!remote.empty() && !branch.empty() && file_exists(path))
+        {
+            kind = "remote";
+            // ref files carry a trailing newline; every comparison wants
+            // the bare id - same trim current_branch() applies
+            string tip = read_file(path);
+            tip.erase(remove(tip.begin(), tip.end(), '\r'), tip.end());
+            while (!tip.empty() && (tip.back() == '\n' || tip.back() == ' '))
+                tip.pop_back();
+            return tip;
+        }
     }
     string commit = resolve_commit(name);
     if (!commit.empty())
@@ -278,6 +306,8 @@ string MyGit::merge_base(const string &a, const string &b)
 // base/ours/theirs, clean results are staged and auto-committed with two
 // parents, and touching edits leave conflict markers plus enough state
 // ('mygit merge --abort', 'mygit status') to recover either way.
+// Since v1.16 the target is anything resolve_target accepts: a branch,
+// a tag, a remote-tracking ref (origin/master), or a commit id/prefix.
 bool MyGit::merge(const string &name)
 {
     if (!repo_exists())
@@ -287,19 +317,33 @@ bool MyGit::merge(const string &name)
     }
     if (name == "--abort")
         return merge_abort();
-    if (!branch_exists(name))
+
+    string kind;
+    string resolved = resolve_target(name, kind);
+    if (resolved.empty())
     {
-        cerr << "merge: '" << name << "' is not a branch here." << endl;
+        cerr << "merge: '" << name << "' is not a branch, a tag, a "
+             << "remote-tracking ref or a commit here." << endl;
         return false;
     }
     // the machinery below is shared with 'pull': pull fetches a remote
-    // and merges its tip through the exact same path
-    return merge_commit(read_file(ref_path(name)), name);
+    // and merges its tip through the exact same path. The label names the
+    // target in output and conflict markers; the kind shapes the
+    // auto-commit message. A commit id speaks for itself in full, the
+    // way git prints `Merge commit '<sha>'` rather than the prefix typed.
+    string label = name;
+    if (kind == "commit")
+        label = resolved;
+    return merge_commit(resolved, label, kind);
 }
 
-// the merge machinery, parameterized on the target commit and the label
-// that names it in output, conflict markers and the auto-commit message
-bool MyGit::merge_commit(const string &target, const string &label)
+// the merge machinery, parameterized on the target commit, the label
+// that names it in output and conflict markers, and the ref kind that
+// shapes the auto-commit message: a branch says "Merge branch", a
+// remote-tracking ref "Merge remote-tracking branch" (pull's phrasing),
+// a tag "Merge tag", a bare commit "Merge commit"
+bool MyGit::merge_commit(const string &target, const string &label,
+                         const string &kind)
 {
     if (merge_in_progress())
     {
@@ -688,7 +732,14 @@ bool MyGit::merge_commit(const string &target, const string &label)
     cout << "Merge made by the three-way merge." << endl;
     // hook-free, like git: 'git merge' auto-commits without running
     // pre-commit; only an explicit 'mygit commit' passes through the gate
-    return commit_with_parents("Merge branch '" + label + "'", target, false);
+    string verb = "branch";
+    if (kind == "remote")
+        verb = "remote-tracking branch";
+    else if (kind == "tag")
+        verb = "tag";
+    else if (kind == "commit")
+        verb = "commit";
+    return commit_with_parents("Merge " + verb + " '" + label + "'", target, false);
 }
 
 // back out of a conflicted merge: restore the pre-merge tree, clear the

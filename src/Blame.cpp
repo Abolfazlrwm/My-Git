@@ -278,8 +278,8 @@ bool MyGit::blame(const string &filename, const string &at)
             if (kind == "branch")
                 cerr << "error: branch '" << at << "' has no commits yet." << endl;
             else
-                cerr << "error: '" << at
-                     << "' is not a branch, a tag or a commit here." << endl;
+                cerr << "error: '" << at << "' is not a branch, a tag, a "
+                     << "remote-tracking ref or a commit here." << endl;
             return false;
         }
     }

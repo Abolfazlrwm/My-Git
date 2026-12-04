@@ -513,8 +513,8 @@ bool MyGit::checkout(const string &target)
     string resolved = resolve_target(target, kind);
     if (kind.empty())
     {
-        cerr << "error: '" << target
-             << "' is not a branch, a tag or a commit here." << endl;
+        cerr << "error: '" << target << "' is not a branch, a tag, a "
+             << "remote-tracking ref or a commit here." << endl;
         return false;
     }
 
@@ -529,14 +529,17 @@ bool MyGit::checkout(const string &target)
     }
     else
     {
-        // a tag or commit id leaves the branch: HEAD holds the id itself
-        // (detached), so the current branch stays where it was
+        // a tag, remote-tracking ref or commit id leaves the branch: HEAD
+        // holds the id itself (detached), so the current branch stays
+        // where it was
         write_file(head_file, resolved);
         cout << "HEAD is now at " << resolved.substr(0, 7)
              << " (" << c.files.size() << " file"
              << (c.files.size() == 1 ? "" : "s") << " restored)";
         if (kind == "tag")
             cout << ", tag: " << target;
+        else if (kind == "remote")
+            cout << ", remote-tracking ref: " << target;
         cout << endl;
     }
     return true;
