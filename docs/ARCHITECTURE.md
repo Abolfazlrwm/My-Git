@@ -175,7 +175,8 @@ unstaged edits ride along — the same trade git makes.
 remapped, so no second text-merge implementation exists to drift apart:
 
 1. **Resolve** the revision through the same `resolve_target()` order
-   checkout and show use (branch, tag, commit id/prefix).
+   checkout and show use (branch, tag, remote-tracking ref, commit
+   id/prefix).
 2. **Pick the pre-image side.** A plain commit contributes its parent;
    a merge commit refuses without `-m` and takes the chosen parent line
    (1 or 2) — git's contract, kept.
@@ -197,7 +198,7 @@ remapped, so no second text-merge implementation exists to drift apart:
 flowchart TD
     A["revert <rev>"] --> B{"merge in progress<br/>or dirty tree?"}
     B --"yes"--> REF["refuse, say what to do next"]
-    B --"no"--> R["resolve_target: branch, tag, hash"]
+    B --"no"--> R["resolve_target: branch, tag, remote ref, hash"]
     R --> M{"merge commit?"}
     M --"yes, no -m"--> NOM["refuse: pass -m 1 (or -m 2)"]
     M --"yes, -m N"--> P["parent = chosen mainline"]
@@ -235,7 +236,7 @@ one engine and its semantics stay symmetric:
 flowchart TD
     A["cherry-pick <rev>"] --> B{"merge in progress<br/>or dirty tree?"}
     B --"yes"--> REF["refuse, say what to do next"]
-    B --"no"--> R["resolve_target: branch, tag, hash"]
+    B --"no"--> R["resolve_target: branch, tag, remote ref, hash"]
     R --> M{"merge commit?"}
     M --"yes, no -m"--> NOM["refuse: pass -m 1 (or -m 2)"]
     M --"yes, -m N"--> P["base = chosen mainline"]
@@ -284,9 +285,11 @@ Three decisions worth naming:
 `pull` deliberately reuses the merge machinery: after fetch records the
 remote's tips under `refs/remotes/<remote>/<branch>`, `pull` resolves the
 branch (argument, or the remote's HEAD) and calls `merge_commit` — the same
-parameterized function `mygit merge <branch>` runs — so fast-forward,
-auto-merge, conflict markers, `MERGE_HEAD`, `status` and `merge --abort`
-all behave identically to a local merge.
+parameterized function `mygit merge origin/master` runs, since merge
+resolves its target through the shared branch → tag → remote-tracking
+ref → commit resolver — so fast-forward, auto-merge, conflict markers,
+`MERGE_HEAD`, `status` and `merge --abort` all behave identically no
+matter which ref kind named the target.
 
 ## Conventions worth keeping
 

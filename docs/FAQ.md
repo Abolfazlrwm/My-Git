@@ -114,9 +114,12 @@ exchange work:
   markers with `origin/master` as the theirs label, and `merge --abort`
   backs out.
 
-Honest scope: one ref moves per push, fetch brings branches but not the
-remote's tags, and a fetched tip merges through `pull` — `merge` still
-speaks branch names only. The formats and the copying walk are in
+Honest scope: one ref moves per push, and fetch brings branches but not
+the remote's tags. A fetched tip merges through `pull` or directly —
+`merge origin/master` resolves the tracking ref like any other, and every
+revision-taking command (checkout, show, blame, revert, cherry-pick)
+accepts the same four forms: branch, tag, remote-tracking ref, commit id.
+The formats and the copying walk are in
 [INTERNALS.md](INTERNALS.md#remotes).
 
 ## Where does this string live? How does `grep` decide what to search?

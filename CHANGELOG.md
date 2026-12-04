@@ -4,6 +4,53 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.16.0] - 2026-12-05
+
+### Added
+
+- **`merge <ref>` speaks every ref** — the "Known limitations" list used
+  to end the remotes entry with a to-do: *a fetched tip merges through
+  `pull` — `merge` still speaks branch names only*. This release deletes
+  the clause. Merge resolves its target through the same resolver every
+  other revision-taking command uses, and the resolver itself learned a
+  new layer: **branch → tag → remote-tracking ref → commit id/prefix**.
+  - Remote-tracking refs join the universal resolver, so
+    `mygit merge origin/master` merges a fetched tip without `pull`, and
+    the free upgrades ride along for free: `checkout origin/master`
+    (detached, announced as `remote-tracking ref: origin/master`),
+    `show origin/master`, `blame <file> origin/master`, `revert` and
+    `cherry-pick` of a tracking ref. The namespacing is safe by
+    construction — branch, tag and remote names all pass
+    `valid_ref_name`, which rejects `/` outright, so a tracking ref is
+    always exactly one `<remote>/<branch>` pair and can never collide
+    with the other two namespaces.
+  - Merge outputs name the kind the way git phrases them: the
+    auto-commit message is `Merge branch '<name>'` for a branch
+    (unchanged), **`Merge remote-tracking branch 'origin/master'`** for
+    a tracking ref — `pull` now says this too, through the same
+    machinery — **`Merge tag '<name>'`** for a tag, and
+    **`Merge commit '<id>'`** for a bare commit, where the label is the
+    full resolved id rather than the prefix typed. Conflict markers,
+    fast-forward, `--abort`, the dirty-tree guard and
+    `Already up to date. ('<label>' is behind)` keep their shapes for
+    every kind.
+- Help, the checkout/merge refusal texts and bash completion say the
+  accepted forms: merge completes `--abort`, branches, tags and
+  `<remote>/<branch>` pairs read from `refs/remotes/`, checkout offers
+  the tracking refs too.
+
+### Tests
+
+- 25 new checks (577 → 602): the behind-tag and HEAD no-ops with the
+  kind in the message, a tag ahead fast-forwarding with its content
+  landing, a diverged tag auto-merging into a `Merge tag` commit, a
+  commit id prefix merging into a `Merge commit` with the full id and
+  two parents, `merge origin/master` auto-merging and naming the remote,
+  a touching tracking-ref merge conflicting with `>>>>>>> origin/master`
+  markers and aborting clean, checkout detaching at a tracking ref,
+  show and blame reading one, both refusal texts listing every accepted
+  form, and help documenting `merge <ref>`.
+
 ## [1.15.0] - 2026-12-04
 
 ### Added

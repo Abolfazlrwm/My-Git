@@ -3,9 +3,9 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.15.0 adds local remotes:
-    // remote, push, fetch, pull
-    constexpr const char *VERSION = "1.15.0";
+    // keep in sync with the release tags; v1.16.0 makes merge speak
+    // every ref: branch, tag, remote-tracking ref, commit id
+    constexpr const char *VERSION = "1.16.0";
 }
 
 #endif
