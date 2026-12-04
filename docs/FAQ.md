@@ -121,6 +121,23 @@ dangerous alternative — rewriting the past — is deliberately absent:
 history stays append-only, so a revert is always safe to share. The
 engine mapping is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## When do I use `revert` and when `cherry-pick`?
+
+They are the same engine pointed in opposite directions. `revert`
+unwinds one commit's edits wherever they stand (base = the commit,
+theirs = its parent); `cherry-pick` carries one commit's edits somewhere
+new (base = its parent, theirs = the commit) — the classic move is
+copying a bug fix from a feature branch onto `master` without merging
+the whole branch, or back-porting a fix to an older branch. The same
+honesty applies both ways: edits the commit did not make never move,
+independent edits around them survive the textual merge, touching edits
+conflict with the same markers, and the resulting commit is an ordinary
+append-only single-parent commit — a clean pick under the original
+message with a `(cherry picked from <hash>)` trailer, a conflicted pick
+resolved with `add` + `commit -m` or backed out with `cherry-pick
+--abort`. Picking a commit already carried by HEAD reports
+`Nothing to pick` instead of duplicating it.
+
 ## Why does `branch -d` refuse on some branches?
 
 `-d` only deletes work that is reachable from your current HEAD, so a

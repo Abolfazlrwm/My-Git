@@ -6,7 +6,7 @@ MyGit is a small version control system I wrote to understand how tools like
 git actually work under the hood. It runs in the terminal, stores everything
 as content-addressed SHA-256 objects, and supports the daily loop end to end:
 `init` (or `clone` from an existing local repository), `add`, `commit`,
-`log`, `diff`, `status`, `branch`, `merge`, `revert`, `tag`,
+`log`, `diff`, `status`, `branch`, `merge`, `revert`, `cherry-pick`, `tag`,
 `checkout`, `show`, `restore`, `rm`, `stash` — including rename-aware
 three-way merges with
 git-style conflict markers when branches diverge, and git-style
@@ -16,7 +16,7 @@ commit.
 It is not a git replacement and it is not trying to be one — no network
 remotes, no packfiles (`clone` copies a repository across local paths).
 It is a from-scratch implementation of the core ideas in
-about 4,400 lines of C++17 with no external libraries, down to the SHA-256
+about 4,900 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -123,6 +123,9 @@ nothing to commit, working tree clean
 | `merge --abort` | back out of a conflicted merge, restoring the pre-merge tree |
 | `revert <hash\|tag>` | commit the inverse of one change: the commit's own edits get unwound on top of the current tree through the same three-way merge; clean reversals auto-commit as `Revert "<msg>"` with a single parent |
 | `revert -m 1 <hash>` | revert a merge commit: `-m 1` (or `-m 2`) picks which parent line to keep |
+| `cherry-pick <hash\|tag>` | reapply one commit's change on top of HEAD through the same three-way merge; clean picks auto-commit under the original message with a `(cherry picked from <hash>)` trailer |
+| `cherry-pick -m 1 <hash>` | pick a merge commit: `-m 1` (or `-m 2`) picks which parent line to take |
+| `cherry-pick --abort` | back out of a conflicted pick, restoring the pre-pick tree |
 | `grep <pattern> [prefix]` | literal substring search over every tracked file in the working tree; hits print as `path:line:text`, a binary file is named once, and nothing found exits 1 |
 | `tag [name [hash]]` | list tags, or tag a commit; `tag -d <name>` deletes one |
 | `cat-file <hash>` | dump a raw object or commit record (plumbing) |
@@ -142,7 +145,17 @@ dirty tree too, refuses to undo a merge commit without `-m`, and when its
 reversal touches an edit HEAD made afterwards it leaves the same git-style
 markers and `Unmerged paths:` section a conflicted merge does — resolved
 the same way (`add` each file, then commit; the reversal commit has a
-single parent, so there is no merge state to clean up). `mygit stash` is the way out
+single parent, so there is no merge state to clean up). `cherry-pick <hash>`
+is revert's mirror: instead of unwinding a change it reapplies one — the
+base is the commit's parent, theirs is the commit itself, so exactly that
+commit's edits land on top of the current tree. A clean pick auto-commits
+hook-free under the original message with a `(cherry picked from <hash>)`
+trailer (git's provenance note, flattened to the one line this commit
+format holds); touching edits leave the same markers and an honest report,
+and `status` announces the state (`You are currently cherry-picking commit
+<hash>.`) until every path is staged and concluded with 'mygit commit -m'
+— or backed out with `cherry-pick --abort`, which restores the pre-pick
+tree and refuses when unrelated work would be lost. `mygit stash` is the way out
 of that guard: park tracked changes, merge or pull a branch, then pop the
 changes back — the pop reuses the merge engine, so a tree that moved since
 the stash auto-merges and touching edits conflict honestly. Diffs render
@@ -219,6 +232,19 @@ Everything lives inside `.mygit/`, all of it plain text:
   `Revert "<msg>"` (hook-free, like the merge commit); touching edits
   leave markers and the shared conflicts file, and the resolution commit
   is single-parent — no merge-state files involved.
+- **Cherry-pick.** The same engine with the roles remapped the other
+  way: the base is the picked commit's parent, theirs is the picked
+  commit — exactly that commit's edits land on top of HEAD, and paths
+  the commit never touched keep whatever HEAD carries (a file HEAD
+  never saw is not "deleted", it is simply out of scope). A merge commit
+  is picked through `-m`, same as revert. A clean pick auto-commits
+  hook-free under the original message with a `(cherry picked from
+  <hash>)` trailer; touching edits leave markers, the shared conflicts
+  file and a `.mygit/CHERRY_PICK_HEAD` marker that `status` reports and
+  `cherry-pick --abort` consumes — the abort restores the pre-pick tree
+  and refuses when the tree carries work the pick did not put there.
+  The resolution commit is single-parent; clone leaves the marker
+  behind, like every other piece of runtime state.
 - **Checkout.** Rewrites working files from the stored objects and moves
   HEAD. Files that appeared after the target commit are removed, so the
   tree stays faithful to what was actually committed. Repositories created
@@ -255,6 +281,12 @@ Saying this up front, since it is a learning project:
 - No network remotes: no push, pull or fetch. `clone` copies a repository
   across local paths (the store travels verbatim; merge state, stash and
   hooks stay behind); everything else is a single local repository.
+- `cherry-pick` walks paths, not renames — like `revert`: a picked commit
+  that renamed a file lands as a delete of the old name plus an add of
+  the new one, and a merge commit is picked through `-m` by taking one
+  parent line as the base (the other parent's whole contribution rides
+  along, which is the honest reading of that line). Only one commit is
+  picked at a time — no ranges, no sequences.
 - Commit ids fold in a microsecond timestamp: two commits that share
   parents, message and tree inside the same microsecond would collapse into
   one id — unreachable in practice, but the model allows it.
@@ -300,9 +332,9 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 457 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 507 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
-revert, grep, tag, restore, checkout, cat-file) plus the error paths (double init, missing
+revert, cherry-pick, grep, tag, restore, checkout, cat-file) plus the error paths (double init, missing
 files, unknown hashes, dirty checkouts, conflicted merges, forced deletions,
 bad clone sources, empty and fully-ignored directories, unstaging),
 exit-code assertions, so refusals are visible to scripts, not just
@@ -320,7 +352,15 @@ that has nothing left to undo), and grep: `path:line:text` hits with
 per-line numbers, spaced and mid-line literals, the binary verdict named
 once with its bytes hidden, path-prefix filtering, untracked, ignored and
 disk-missing files never searched, pre-commit searching, both exit codes
-and every guard. One
+and every guard, and cherry-pick: a clean pick landing exactly the picked
+edit on top of independent branch work, add and delete picks, the
+nothing-to-pick verdict for already-carried changes, a merge commit
+refusing without `-m` and picked through `-m 1`/`-m 2` with the other
+parent's work following, the conflict flow (markers, the `Unmerged paths:`
+section, `status` naming the pick, commit refused until resolved), the
+single-parent resolution commit leaving no state behind, `--abort`
+restoring the pre-pick tree and refusing when nothing is in progress,
+and every guard (dirty tree, bad revision, `-m` on a non-merge). One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:

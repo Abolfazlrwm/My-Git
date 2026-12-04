@@ -150,6 +150,7 @@ bool MyGit::clone_repo(const string &src, const string &dst)
     error_code ignore;
     fs::remove(merge_head_file, ignore);
     fs::remove(conflicts_file, ignore);
+    fs::remove(cherry_pick_file, ignore);
     fs::remove(stash_file, ignore);
     fs::remove(index_file, ignore);
     for (const auto &entry : fs::directory_iterator(hooks_dir, ignore))
@@ -401,6 +402,15 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
         error_code ec;
         std::filesystem::remove(merge_head_file, ec);
         std::filesystem::remove(conflicts_file, ec);
+    }
+    // a resolved cherry-pick concludes with a single-parent 'commit -m'
+    // (no merge state involved); its marker has said its piece and leaves
+    // with the resolution commit. A clean pick never creates the file, so
+    // this is a no-op on that path
+    if (file_exists(cherry_pick_file))
+    {
+        error_code ec;
+        std::filesystem::remove(cherry_pick_file, ec);
     }
 
     // attached HEAD names the branch; detached says so, like git does
@@ -811,6 +821,19 @@ bool MyGit::status()
     }
     if (merge_in_progress() && conflicted.empty())
         cout << "All conflicts fixed; run 'mygit commit' to conclude the merge." << endl;
+
+    // a conflicted cherry-pick announces itself, like git does; the
+    // marker only exists while the pick is unresolved, so its presence
+    // is the state
+    if (file_exists(cherry_pick_file))
+    {
+        string pick_id = read_file(cherry_pick_file);
+        while (!pick_id.empty() && (pick_id.back() == '\n' || pick_id.back() == '\r'))
+            pick_id.pop_back();
+        cout << "You are currently cherry-picking commit "
+             << (pick_id.size() >= 7 ? pick_id.substr(0, 7) : pick_id)
+             << "." << endl;
+    }
 
     // diff between the last commit and the staging area; a path tracked by
     // HEAD but missing from the index is a staged deletion (mygit rm)
