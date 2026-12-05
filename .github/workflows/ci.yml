@@ -47,7 +47,7 @@ jobs:
 
   sanitizers:
     # every test under AddressSanitizer + UndefinedBehaviorSanitizer: a
-    # memory bug anywhere in the 182 checks fails the build here, not in
+    # memory bug anywhere in the 688 checks fails the build here, not in
     # a user's terminal. Verified locally on v1.5.0 before adding this job.
     runs-on: ubuntu-latest
     steps:
