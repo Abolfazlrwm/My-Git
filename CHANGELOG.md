@@ -4,6 +4,61 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.17.0] - 2026-12-05
+
+### Added
+
+- **Paths with spaces, end to end** — the FAQ used to answer *"Are
+  filenames with spaces supported?"* with *"Not safely"* and parked the
+  fix on the roadmap, because the index split every line on whitespace:
+  `mygit add "my notes.txt"` staged a broken entry without a word of
+  complaint. This release deletes that answer. Every on-disk layout that
+  pairs a path with a hash now holds paths with spaces, and the whole
+  daily loop runs on them.
+  - **Index format 2**: the file opens with a `mygit-index 2` marker and
+    each entry lists the 64-hex object hash first, one space, then the
+    path — the separator position is fixed, so the path may hold
+    anything but a line break. Format 1 files (pre-1.17, path-first)
+    read with the last-token-is-hash rule, which even recovers spaced
+    paths an old binary had written into the file; any command that
+    writes the index upgrades it in place, so the migration needs no
+    user step and is pinned by tests both ways.
+  - **Commit records list pairs hash-first too** (since 1.17). Records
+    are immutable objects, so old ones keep their path-first layout and
+    are read by shape forever; a file literally named like a 64-hex
+    string fits both readings, and object existence breaks the tie. The
+    commit id input is untouched, keeping every pre-1.17 history's ids
+    computable by this build.
+  - **The conflicts file lists `<kind> <path>` with the path last**, so
+    a conflicted merge, revert or cherry-pick over `my notes.txt`
+    resolves, reports `both modified: my notes.txt` and concludes the
+    merge correctly.
+  - Every command takes such paths now: `add` (named files and directory
+    walks), `status`, `diff`, `restore`, `rm`, `checkout`, the three-way
+    merge with its conflict flow, `stash`, `grep`, `blame`, `revert`,
+    `cherry-pick`, `clone` (including a destination whose name holds a
+    space) and `push`/`fetch`/`pull` across repositories, where the
+    pushed-into checkout's index is rewritten in format 2 and reads
+    clean.
+- **`add` refuses paths with line breaks** with a named error. Every
+  format here is line-based, so such a path could never round-trip;
+  refusing at the door beats silently mis-parsing it later. The
+  directory walk and a named file both check.
+
+### Tests
+
+- 47 new checks (602 → 649): add/commit/status/diff/restore over spaced
+  names, diverged branches auto-merging on them, the full conflict flow
+  (`CONFLICT (content)` naming the path, `both modified` in status, the
+  conflicts file intact, resolution concluding the merge), stash park
+  and pop, `grep` and `blame` over them, `revert` and `cherry-pick`,
+  clone into a spaced destination, pull and push across repositories
+  with the remote checkout staying clean, a file whose *name* is a
+  valid 64-hex string surviving clone and checkout (the tie-break), the
+  format 1 index migrating on first write with its spaced path
+  recovered, a format 1 commit record reading and checking out, and
+  both line-break refusals.
+
 ## [1.16.0] - 2026-12-05
 
 ### Added

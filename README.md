@@ -11,12 +11,13 @@ as content-addressed SHA-256 objects, and supports the daily loop end to end:
 three-way merges with
 git-style conflict markers when branches diverge, and git-style
 `pre-commit`/`post-commit` hooks that let a script veto or observe every
-commit.
+commit. Paths with spaces (`my notes.txt`, `a dir/inner file.txt`) work
+across every command since the format 2 index.
 
 It is not a git replacement and it is not trying to be one — no network
 remotes, no packfiles (`clone` copies a repository across local paths).
 It is a from-scratch implementation of the core ideas in
-about 4,900 lines of C++17 with no external libraries, down to the SHA-256
+about 6,000 lines of C++17 with no external libraries, down to the SHA-256
 implementation, the diff algorithm and the merge engine.
 
 <p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
@@ -371,7 +372,7 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 602 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 649 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
 revert, cherry-pick, grep, tag, restore, checkout, cat-file, remote, push,
 fetch, pull) plus the error paths (double init, missing

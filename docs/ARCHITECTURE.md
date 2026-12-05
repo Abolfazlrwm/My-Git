@@ -75,9 +75,11 @@ a small combination of them:
    content, named by its SHA-256. Content-addressing means the store is
    append-only and naturally deduplicated: `add` hashes the bytes and
    writes the object only when it is not already there.
-2. **The index** — one `path hash` map in memory, loaded from
+2. **The index** — one `path -> hash` map in memory, loaded from
    `.mygit/index` on demand. It is the staging area; a commit is
-   literally "persist this map as a commit object".
+   literally "persist this map as a commit object". Since 1.17 the
+   on-disk format keeps the hash first and the path last, so paths hold
+   spaces; pre-1.17 files read by shape and upgrade on the first write.
 3. **The ref graph** — commits form a parent graph (merge commits point
    at two parents); branches and tags are flat files pointing at commit
    ids, and `HEAD` is either symbolic (`ref: refs/heads/master`) or

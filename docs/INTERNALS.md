@@ -15,11 +15,15 @@ all of the code first.
 ├── refs/remotes/ # fetched remote branch tips: <remote>/<branch>
 ├── tags/        # one file per tag, containing the tagged commit id
 ├── remotes      # the remote table: "name<TAB>path" per line
-├── index        # staging area: path -> object hash, one entry per line
+├── index        # staging area: object hash -> path, one entry per line
+│               #   (format 2 since 1.17: "mygit-index 2" marker, hash first,
+│               #   path last so paths hold spaces; pre-1.17 files are
+│               #   path-first and upgrade on the first staging write)
 ├── HEAD         # "ref: refs/heads/<branch>", or a commit id when detached
 ├── MERGE_HEAD   # second parent of a merge in progress (conflicted merges only)
 ├── CHERRY_PICK_HEAD  # the picked commit id of a conflicted cherry-pick
-├── conflicts    # unmerged paths of a conflicted merge, revert or cherry-pick: "<kind> <path>" per line
+├── conflicts    # unmerged paths of a conflicted merge, revert or cherry-pick:
+│               #   "<kind> <path>" per line, path last so paths hold spaces
 ├── stash        # parked working trees: one stash-commit id per line, newest first
 └── hooks/       # user scripts: pre-commit gates a commit, post-commit observes it
 ```
@@ -44,15 +48,29 @@ Implications:
 
 ## Index
 
-`.mygit/index` is a flat map, one `path hash` pair per line:
+`.mygit/index` is a flat map, one entry per line. Since 1.17 the file is
+format 2: a marker line names the format, and each entry lists the object
+hash first, one space, then the path — which may hold spaces:
 
 ```
-README.md 165245421fa8be6cc67ead6130a3dc539390ebc77945071b1d7dd696c2d9a7bb
+mygit-index 2
+165245421fa8be6cc67ead6130a3dc539390ebc77945071b1d7dd696c2d9a7bb README.md
+6cc65d16bafa8971dadf3839dcb78549ec09a73cd032dc8c28f8b80e80b638d2 a dir/inner file.txt
 ```
+
+The hash is a fixed 64-hex field, so the separator position is fixed and
+the reader takes everything after it as the path. Files without the
+marker are format 1 (pre-1.17): `path hash` pairs, parsed with the
+last-token-is-hash rule — which also recovers spaced paths an old binary
+had written into the file. Any command that writes the index writes
+format 2, so a repository upgrades on its first staging write after an
+upgrade; old records and old commit files read unchanged, forever.
 
 `add` upserts a line, `rm` and `rm --cached` remove it. There is no
 directory model: entries are just strings, so `src/main.cpp` works but
-empty directories are invisible to the tool.
+empty directories are invisible to the tool. A path holding a line break
+cannot be tracked — every format here is line-based — and `add` refuses
+it up front rather than letting it mis-parse later.
 
 ## Refs
 
@@ -248,7 +266,9 @@ A commit is a text file in `.mygit/commits/`, named by its id:
 <ISO-8601 timestamp, microsecond precision>
 <message>
 --FILES--
-<path> <object hash>   (repeated per file)
+<object hash> <path>   (repeated per file; hash first since 1.17,
+                        so paths hold spaces — pre-1.17 records are
+                        path-first and read by shape)
 ```
 
 The commit id is `sha256(parent + second parent + message + timestamp +
@@ -256,8 +276,14 @@ every path/hash pair)`. The loader tells a parent line from the timestamp
 by shape — ids are 64 lowercase hex characters, the ISO date always
 carries `-` — so records written before 1.5 (one parent line) read
 unchanged, and with an empty second parent the id input is byte-identical
-to the old one, keeping old histories' ids stable. Consequences worth
-knowing:
+to the old one, keeping old histories' ids stable. The FILES pair lines
+read the same way: a record written before 1.17 is path-first, one
+written since is hash-first, and the shape decides per line. A path that
+is itself hash-shaped (a file literally named like a 64-hex string) fits
+both readings, and object existence breaks the tie — a real hash names
+an object that exists, a file named like a hash does not. A line that
+fits neither shape marks a corrupt record, which reads as a missing
+commit rather than a wrong history. Consequences worth knowing:
 
 - committing the exact same snapshot twice collapses onto the same id
   instead of forking the history
