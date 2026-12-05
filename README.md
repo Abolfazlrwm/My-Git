@@ -1,26 +1,50 @@
+<div align="center">
+
 # MyGit
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/My-Git/ci.yml?branch=main&label=CI&labelColor=1a1b26)](https://github.com/Abolfazlrwm/My-Git/actions) [![Release](https://img.shields.io/github/v/release/Abolfazlrwm/My-Git?label=release&labelColor=1a1b26)](https://github.com/Abolfazlrwm/My-Git/releases) [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&logo=cplusplus&labelColor=1a1b26)](https://en.cppreference.com) [![License: MIT](https://img.shields.io/badge/License-MIT-3fb950?style=flat&labelColor=1a1b26)](LICENSE)
+**A from-scratch, local-first version control system in modern C++17.**
 
-MyGit is a small version control system I wrote to understand how tools like
-git actually work under the hood. It runs in the terminal, stores everything
-as content-addressed SHA-256 objects, and supports the daily loop end to end:
-`init` (or `clone` from an existing local repository), `add`, `commit`,
-`log`, `diff`, `status`, `branch`, `merge`, `revert`, `cherry-pick`, `tag`,
-`checkout`, `show`, `restore`, `rm`, `stash` — including rename-aware
-three-way merges with
-git-style conflict markers when branches diverge, and git-style
-`pre-commit`/`post-commit` hooks that let a script veto or observe every
-commit. Paths with spaces (`my notes.txt`, `a dir/inner file.txt`) work
-across every command since the format 2 index.
+Build a mental model of Git by using a real command-line tool: content-addressed
+SHA-256 objects, branches, history, diffs, three-way merges and conflict
+resolution — implemented without external libraries.
 
-It is not a git replacement and it is not trying to be one — no network
-remotes, no packfiles (`clone` copies a repository across local paths).
-It is a from-scratch implementation of the core ideas in
-about 6,000 lines of C++17 with no external libraries, down to the SHA-256
-implementation, the diff algorithm and the merge engine.
+[![CI](https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/My-Git/ci.yml?branch=main&label=CI&labelColor=1a1b26)](https://github.com/Abolfazlrwm/My-Git/actions)
+[![Release](https://img.shields.io/github/v/release/Abolfazlrwm/My-Git?label=release&labelColor=1a1b26)](https://github.com/Abolfazlrwm/My-Git/releases)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&logo=cplusplus&labelColor=1a1b26)](https://en.cppreference.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3fb950?style=flat&labelColor=1a1b26)](LICENSE)
 
-<p align="center"><img src="assets/terminal-demo.png" alt="a real mygit session" width="88%"></p>
+</div>
+
+<p align="center">
+  <img src="assets/terminal-demo.png" alt="MyGit running in a terminal" width="92%">
+</p>
+
+MyGit covers the everyday version-control workflow — `init`, `add`, `commit`,
+`status`, `diff`, `log`, branches, tags, `merge`, `revert`,
+`cherry-pick`, `stash` and local-path remotes. Its merge engine supports
+three-way merging, rename detection and Git-style conflict markers. It also
+includes commit hooks, shell completion and support for file paths containing
+spaces.
+
+**Scope, by design:** MyGit is an educational implementation, not a Git
+replacement. Repositories can be cloned and synchronized through local
+filesystem paths; network transport and packfiles are not implemented. The
+core is written from scratch in C++17, including SHA-256, line diffing and
+three-way merge logic.
+
+## Contents
+
+- [Build](#build)
+- [Usage](#usage)
+- [Commands](#commands)
+- [How it works](#how-it-works)
+- [Benchmarks](#benchmarks)
+- [Known limitations](#known-limitations)
+- [Documentation](#documentation)
+- [Shell completion](#shell-completion)
+- [Tests](#tests)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Build
 
