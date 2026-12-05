@@ -32,15 +32,33 @@ string trim_ref(string s)
     return s;
 }
 
-// another repository's index, same "path hash" lines as ours. Paths
-// cannot hold spaces (the documented index format), so >> splits them
+// another repository's index. Same two formats as ours (see
+// MyGit.cpp): a "mygit-index 2" marker line opens the hash-first format
+// whose paths may hold spaces; files without the marker are the old
+// path-first layout and read with the last-token-is-hash rule
 map<string, string> load_index_at(const string &repo_root)
 {
     map<string, string> idx;
     ifstream f((repo_root + "/.mygit/index").c_str());
-    string n, h;
-    while (f >> n >> h)
-        idx[n] = h;
+    vector<string> lines;
+    string line;
+    while (getline(f, line))
+        lines.push_back(line);
+
+    size_t start = 0;
+    bool v2 = !lines.empty() && lines[0] == index_format_marker;
+    if (v2)
+        start = 1;
+    for (size_t i = start; i < lines.size(); ++i)
+    {
+        const string &row = lines[i];
+        if (row.empty())
+            continue;
+        auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
+        if (!entry)
+            continue; // another store's stray line: skip, not ours to fix
+        idx[entry->first] = entry->second;
+    }
     return idx;
 }
 
@@ -232,7 +250,8 @@ Commit MyGit::load_commit_at(const string &repo_root, const string &hash)
     ifstream f((repo_root + "/" + commits_dir + "/" + hash).c_str());
     if (!f)
         return Commit();
-    return parse_commit_record(f, hash);
+    return parse_commit_record(f, hash, [&](const string &candidate)
+                               { return file_exists(repo_root + "/" + objects_dir + "/" + candidate); });
 }
 
 // copy one commit record plus every object its tree references from this
@@ -467,9 +486,12 @@ bool MyGit::push(const string &remote, const string &name, bool force)
         for (const auto &item : new_tip.files)
             write_file(path + "/" + item.first,
                        read_file(path + "/" + objects_dir + "/" + item.second));
+        // the remote's index in the format 2 layout, so its own reads see
+        // every pushed path - spaces included
         ofstream f((path + "/" + index_file).c_str());
+        f << index_format_marker << "\n";
         for (const auto &item : new_tip.files)
-            f << item.first << " " << item.second << endl;
+            f << item.second << " " << item.first << "\n";
     }
 
     cout << "To " << path << endl;

@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <functional>
+#include <optional>
 
 // a commit is one snapshot: its id, parent chain, message, timestamp
 // and the exact file->object map it captured. A merge commit carries a
@@ -22,9 +23,26 @@ struct Commit
 // commit-record parsing shared by this store and other repositories'
 // stores (remotes read their history without copying it first): the
 // record is parent, [second parent], timestamp, message, --FILES--,
-// then path hash lines
+// then one hash path pair per file. Records written since 1.17 keep the
+// hash first, which lets paths hold spaces; older records list the path
+// first and are recognized by shape. When a line could read either way
+// (both ends are hash-shaped), object_exists breaks the tie: a real hash
+// names an object that exists, a file named like a hash does not.
 bool looks_like_commit_id(const std::string &line);
-Commit parse_commit_record(std::istream &f, const std::string &hash);
+// one file->hash pair read out of a line, shared by the index and the
+// commit-record readers in both stores (see src/MyGit.cpp for the shape
+// rules): hash-first is the format 2 layout since 1.17, hash-last the
+// pre-1.17 one
+std::optional<std::pair<std::string, std::string>> parse_hash_first(const std::string &line);
+std::optional<std::pair<std::string, std::string>> parse_hash_last(const std::string &line);
+Commit parse_commit_record(std::istream &f, const std::string &hash,
+                           const std::function<bool(const std::string &)> &object_exists);
+
+// the first line of every index written since 1.17. Format 2 entries
+// keep the hash first and the path last, so paths hold spaces; a file
+// that does not open with this marker is the pre-1.17 path-first format
+// and reads with the last-token-is-hash rule
+inline const std::string index_format_marker = "mygit-index 2";
 
 class MyGit
 {
