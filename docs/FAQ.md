@@ -243,11 +243,19 @@ repository's own `.mygit/`.
 
 ## Are filenames with spaces supported?
 
-Not safely. The index is one `path hash` pair per line, whitespace is
-the separator, so a path containing a space is silently mis-parsed. This
-is a documented limitation, not a bug to work around by quoting — fixing
-it means changing the index format (and writing a migration), which is
-on the roadmap rather than in a patch.
+Yes, since 1.17. The index used to split every line on whitespace, so a
+path containing a space was silently mis-parsed — the honest answer then
+was "not safely, and fixing it means a format change". The fix landed as
+index format 2: entries list the 64-hex object hash first and the path
+last, so the separator position is fixed and the path may hold anything
+but a line break. The same layout applies to the file lists inside commit
+records. Repositories last touched by an older binary keep reading — the
+marker line decides which rule parses the file, and the first staging
+write upgrades the index in place. Every command takes such paths: add,
+status, diff, the three-way merge and its conflict flow, stash, grep,
+blame, revert, cherry-pick, clone, and push/fetch/pull across
+repositories. Line breaks in a path are still refused, because every
+on-disk format is line-based.
 
 ## Is it fast?
 

@@ -3,9 +3,10 @@
 
 namespace mygit
 {
-    // keep in sync with the release tags; v1.16.0 makes merge speak
-    // every ref: branch, tag, remote-tracking ref, commit id
-    constexpr const char *VERSION = "1.16.0";
+    // keep in sync with the release tags; v1.17.0 re-lays out the index
+    // and the commit records so paths hold spaces, with a self-upgrading
+    // migration for repositories from older versions
+    constexpr const char *VERSION = "1.17.0";
 }
 
 #endif
