@@ -14,8 +14,8 @@ void print_help()
     cout << "  clone <src> [dst]     copy an existing MyGit repository locally\n";
     cout << "  add <path>...         stage files; directories recurse, '.' stages all\n";
     cout << "  commit -m <message>   snapshot the staging area\n";
-    cout << "  log [--oneline]       show commit history, newest first\n";
-    cout << "  diff [--staged]       line diff: tree vs index, or index vs HEAD\n";
+    cout << "  log [--oneline] [-n N] [ref]   history from HEAD or ref, newest first\n";
+    cout << "  diff [--staged] [ref] [ref]   worktree/index vs a ref, or ref vs ref\n";
     cout << "  blame <file> [rev]    who last touched each line, with merge-aware attribution\n";
     cout << "  show <hash|tag>       inspect a single commit\n";
     cout << "  status                show staged, unstaged and untracked changes\n";
@@ -98,11 +98,77 @@ int main(int argc, char *argv[])
     }
     else if (cmd == "log")
     {
-        ok = git.log(argc > 2 && string(argv[2]) == "--oneline");
+        // flags in any order, then at most one starting ref: 'mygit log
+        // --oneline -n 3 feature' shows the three newest commits of feature
+        bool oneline = false;
+        long limit = 0;
+        string start;
+        bool bad = false;
+        for (int i = 2; i < argc; ++i)
+        {
+            const string a = argv[i];
+            if (a == "--oneline")
+                oneline = true;
+            else if (a == "-n" || a == "--max-count")
+            {
+                if (i + 1 >= argc)
+                {
+                    cerr << "fatal: '" << a << "' needs a number: 'mygit log -n <N>'." << endl;
+                    bad = true;
+                    break;
+                }
+                limit = atol(argv[++i]);
+                if (limit <= 0)
+                {
+                    cerr << "fatal: '" << a << "' needs a positive number; got '" << argv[i] << "'." << endl;
+                    bad = true;
+                    break;
+                }
+            }
+            else if (!start.empty())
+            {
+                cerr << "error: 'mygit log' walks one history at a time; "
+                     << "pass at most one starting ref." << endl;
+                bad = true;
+                break;
+            }
+            else
+                start = a;
+        }
+        ok = bad ? false : git.log(oneline, limit, start);
     }
     else if (cmd == "diff")
     {
-        ok = git.diff(argc > 2 && string(argv[2]) == "--staged");
+        // --staged plus up to two refs: no ref keeps the plain modes, one
+        // ref compares that snapshot to the worktree (or the index), two
+        // refs compare the two snapshots directly
+        bool staged = false;
+        vector<string> refs;
+        bool bad = false;
+        for (int i = 2; i < argc; ++i)
+        {
+            const string a = argv[i];
+            if (a == "--staged")
+                staged = true;
+            else if (refs.size() < 2)
+                refs.push_back(a);
+            else
+            {
+                cerr << "error: 'mygit diff' compares at most two refs; "
+                     << "the rest are extra." << endl;
+                bad = true;
+                break;
+            }
+        }
+        if (!bad && staged && refs.size() == 2)
+        {
+            cerr << "error: '--staged' already names its second snapshot; "
+                 << "pass at most one ref with it." << endl;
+            bad = true;
+        }
+        ok = bad ? false : git.diff(staged,
+                                    refs.size() > 0 ? refs[0] : "",
+                                    refs.size() > 1 ? refs[1] : "");
     }
     else if (cmd == "blame" && argc > 2)
     {

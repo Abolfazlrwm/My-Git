@@ -4,6 +4,53 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## [1.18.0] - 2026-12-05
+
+### Added
+
+- **`diff` speaks refs** — comparing two snapshots used to mean
+  checking one out first (with the dirty-tree risk that implies). The
+  command now takes up to two revision arguments, resolved through the
+  same `resolve_target` set `merge` accepts: branches, tags,
+  remote-tracking refs and commit ids, full or prefix.
+  - `mygit diff <ref1> <ref2>` compares the two snapshots directly and
+    prints one header line naming both sides and their short hashes
+    before the per-file blocks.
+  - `mygit diff <ref>` compares that snapshot to the working tree; the
+    tracked set is the union of the ref's tree and the index, so a
+    deletion on disk shows alongside content edits.
+  - `mygit diff --staged <ref>` compares the snapshot to the index
+    instead.
+  - The refusals are explicit: a bad revision fails with
+    `fatal: bad revision '...'` before any output, a third ref is
+    refused, and `--staged` with two refs is refused (`--staged`
+    already names its second snapshot).
+- **`log` starts anywhere and caps** — the walk used to be pinned to
+  HEAD, full length.
+  - `mygit log <ref>` walks from a branch, tag, remote-tracking ref or
+    commit id instead of HEAD; a merge commit's walk still covers both
+    parent edges, and diamond histories still report each commit once.
+  - `mygit log -n N` (alias `--max-count`) caps the printout to the
+    newest N commits of the walked history, after the newest-first
+    sort — flags and the starting ref combine freely:
+    `mygit log --oneline -n 3 feature`.
+  - The refusals are explicit: a bad revision, a `-n` without a
+    number, a non-positive or non-numeric count, and a second starting
+    ref all fail with messages that name the problem.
+- **Shell completion follows the commands** — `log` and `diff` now
+  complete flags first and branch/tag/tracking refs otherwise, and
+  nothing completes after `-n` (the count is a number).
+
+### Tests
+
+- 39 new checks (649 → 688): every `diff` mode (two refs both ways,
+  ref against the working tree, ref against the index, commit-prefix
+  and tag sides, identical snapshots staying quiet, deletion on disk,
+  bad revision, three refs, `--staged` with two refs) and every `log`
+  surface (`-n` capping in both forms, branch and bare-commit starts,
+  a tag as the walk start, bad revision, missing number, non-positive
+  count, two starting refs).
+
 ## [1.17.0] - 2026-12-05
 
 ### Added

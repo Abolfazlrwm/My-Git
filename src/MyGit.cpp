@@ -447,7 +447,7 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
     return true;
 }
 
-bool MyGit::log(bool oneline)
+bool MyGit::log(bool oneline, long limit, const string &start)
 {
     if (!repo_exists())
     {
@@ -455,10 +455,32 @@ bool MyGit::log(bool oneline)
         return false;
     }
 
-    string start = get_head_commit_hash();
+    // the walk starts at HEAD, or at whatever the caller names: a branch,
+    // a tag, a remote-tracking ref or a commit id - everything
+    // resolve_target accepts. An empty repository without a named ref
+    // stays the friendly "No commits found." case
+    string start_hash;
     if (start.empty())
+        start_hash = get_head_commit_hash();
+    else
     {
-        cout << "No commits found." << endl;
+        string kind;
+        start_hash = resolve_target(start, kind);
+        // remote-tracking ref files carry a trailing newline; branches
+        // and tags are written bare, but the trim costs nothing
+        start_hash.erase(remove(start_hash.begin(), start_hash.end(), '\r'),
+                         start_hash.end());
+        while (!start_hash.empty() &&
+               (start_hash.back() == '\n' || start_hash.back() == ' '))
+            start_hash.pop_back();
+    }
+    if (start_hash.empty())
+    {
+        if (start.empty())
+            cout << "No commits found." << endl;
+        else
+            cerr << "fatal: bad revision '" << start
+                 << "' - name a branch, a tag or a commit id here." << endl;
         return false;
     }
 
@@ -466,7 +488,7 @@ bool MyGit::log(bool oneline)
     // newest first (ISO timestamps sort as strings; ids break ties)
     vector<Commit> chain;
     set<string> seen;
-    vector<string> queue{start};
+    vector<string> queue{start_hash};
     for (size_t i = 0; i < queue.size() && seen.size() < 100000; ++i)
     {
         Commit c = load_commit_object(queue[i]);
@@ -482,8 +504,14 @@ bool MyGit::log(bool oneline)
          { return a.timestamp != b.timestamp ? a.timestamp > b.timestamp
                                              : a.id < b.id; });
 
+    // a positive limit caps the printout after the sort, so it is always
+    // the newest N commits of the walked history
+    long shown = 0;
     for (const Commit &c : chain)
     {
+        if (limit > 0 && shown >= limit)
+            break;
+        ++shown;
         if (oneline)
         {
             cout << "* " << term::yellow() << c.id.substr(0, 7) << term::reset()
@@ -1108,7 +1136,7 @@ bool MyGit::status()
     return true;
 }
 
-bool MyGit::diff(bool staged)
+bool MyGit::diff(bool staged, const string &ref_a, const string &ref_b)
 {
     if (!repo_exists())
     {
@@ -1116,30 +1144,109 @@ bool MyGit::diff(bool staged)
         return false;
     }
 
+    // named refs resolve up front, so a typo fails before any output.
+    // "commit" ids can be full or prefix hashes; branches, tags and
+    // remote-tracking refs all speak through resolve_target
+    string hash_a, hash_b;
+    if (!ref_a.empty())
+    {
+        string kind;
+        hash_a = resolve_target(ref_a, kind);
+        if (hash_a.empty())
+        {
+            cerr << "fatal: bad revision '" << ref_a
+                 << "' - name a branch, a tag or a commit id here." << endl;
+            return false;
+        }
+    }
+    if (!ref_b.empty())
+    {
+        string kind;
+        hash_b = resolve_target(ref_b, kind);
+        if (hash_b.empty())
+        {
+            cerr << "fatal: bad revision '" << ref_b
+                 << "' - name a branch, a tag or a commit id here." << endl;
+            return false;
+        }
+    }
+
+    // one snapshot as a path->content map, read straight from the object
+    // store; the working-tree side reads disk instead
+    auto tree_of = [&](const string &hash, map<string, string> &out)
+    {
+        Commit c = load_commit_object(hash);
+        for (auto const &item : c.files)
+            out[item.first] = read_file(objects_dir + "/" + item.second);
+    };
+
     auto index = load_index();
-    Commit head = load_commit_object(get_head_commit_hash());
 
     // which snapshots are being compared:
-    //   unstaged  -> index vs the working tree
-    //   staged    -> last commit vs the index
+    //   no refs   -> unstaged: index vs the working tree
+    //                staged:   last commit vs the index
+    //   one ref   -> that snapshot vs the working tree
+    //                (staged: vs the index)
+    //   two refs  -> snapshot vs snapshot (--staged is refused in main)
     map<string, string> base, target;
-    if (staged)
+    string header; // printed first whenever a ref names the comparison
+    if (!hash_a.empty() && !hash_b.empty())
     {
-        for (auto const &item : head.files)
-            base[item.first] = read_file(objects_dir + "/" + item.second);
-        for (auto const &item : index)
-            target[item.first] = read_file(objects_dir + "/" + item.second);
+        tree_of(hash_a, base);
+        tree_of(hash_b, target);
+        header = "diff between '" + ref_a + "' (" + hash_a.substr(0, 7)
+                 + ") and '" + ref_b + "' (" + hash_b.substr(0, 7) + ")";
+    }
+    else if (!hash_a.empty())
+    {
+        tree_of(hash_a, base);
+        if (staged)
+        {
+            for (auto const &item : index)
+                target[item.first] = read_file(objects_dir + "/" + item.second);
+            header = "diff between '" + ref_a + "' (" + hash_a.substr(0, 7)
+                     + ") and the index";
+        }
+        else
+        {
+            // the working tree side covers every path the ref or the
+            // index tracks; absent from target means deleted on disk
+            set<string> tracked;
+            for (auto const &item : base)
+                tracked.insert(item.first);
+            for (auto const &item : index)
+                tracked.insert(item.first);
+            for (const string &path : tracked)
+                if (file_exists(path))
+                    target[path] = read_file(path);
+            header = "diff between '" + ref_a + "' (" + hash_a.substr(0, 7)
+                     + ") and the working tree";
+        }
     }
     else
     {
-        for (auto const &item : index)
+        Commit head = load_commit_object(get_head_commit_hash());
+        if (staged)
         {
-            base[item.first] = read_file(objects_dir + "/" + item.second);
-            if (file_exists(item.first))
-                target[item.first] = read_file(item.first);
-            // absent from target means deleted on disk
+            for (auto const &item : head.files)
+                base[item.first] = read_file(objects_dir + "/" + item.second);
+            for (auto const &item : index)
+                target[item.first] = read_file(objects_dir + "/" + item.second);
+        }
+        else
+        {
+            for (auto const &item : index)
+            {
+                base[item.first] = read_file(objects_dir + "/" + item.second);
+                if (file_exists(item.first))
+                    target[item.first] = read_file(item.first);
+                // absent from target means deleted on disk
+            }
         }
     }
+
+    if (!header.empty())
+        cout << header << endl;
 
     set<string> paths;
     for (auto const &item : base)

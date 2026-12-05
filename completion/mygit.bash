@@ -36,8 +36,25 @@ _mygit()
 
     case "$prev" in
         commit) COMPREPLY=($(compgen -W "-m" -- "$cur")); return ;;
-        log)    COMPREPLY=($(compgen -W "--oneline" -- "$cur")); return ;;
-        diff)   COMPREPLY=($(compgen -W "--staged" -- "$cur")); return ;;
+        log)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--oneline -n --max-count" -- "$cur"))
+            else
+                # log <ref>: walk from any branch, tag or tracking ref
+                COMPREPLY=($(compgen -W "$branches $tags $tracking" -- "$cur"))
+            fi
+            return ;;
+        -n)
+            # the count after 'log -n' is a number: nothing to complete
+            COMPREPLY=(); return ;;
+        diff)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--staged" -- "$cur"))
+            else
+                # one or two refs, every revision form diff resolves
+                COMPREPLY=($(compgen -W "$branches $tags $tracking" -- "$cur"))
+            fi
+            return ;;
         add)    COMPREPLY=($(compgen -W "-A --all" -- "$cur")); return ;;
         restore) COMPREPLY=($(compgen -W "--staged" -- "$cur")); return ;;
         rm)     COMPREPLY=($(compgen -W "--cached" -- "$cur")); return ;;

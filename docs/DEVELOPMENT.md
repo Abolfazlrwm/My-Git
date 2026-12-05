@@ -91,7 +91,7 @@ conflict is unresolved.
 ### Sanitizers
 
 CI has a job that rebuilds with AddressSanitizer + UndefinedBehaviorSanitizer
-and runs the full suite again — the same 649 checks, watching for memory
+and runs the full suite again — the same 688 checks, watching for memory
 errors and UB instead of output strings. To reproduce it locally:
 
 ```bash

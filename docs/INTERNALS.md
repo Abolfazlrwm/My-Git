@@ -326,13 +326,33 @@ and the untracked section of `status` filters them out the same way.
 
 `diff` compares snapshots line-by-line over a longest-common-subsequence
 table: context lines get a space prefix, removals `-`, additions `+`.
-Unstaged mode compares the index with the working tree, `--staged`
-compares HEAD with the index. Edits are grouped git-style: each hunk
+With no ref named, unstaged mode compares the index with the working
+tree and `--staged` compares HEAD with the index. One ref compares that
+snapshot (resolved through the same `resolve_target` machinery merge
+uses: branch, tag, remote-tracking ref or commit id, full or prefix)
+with the working tree — or with the index under `--staged`; the tracked
+set there is the union of the ref's tree and the index, so a deletion
+on disk shows. Two refs compare the two snapshots directly (the
+`--staged` combination is refused up front: it already names its second
+snapshot). Any ref-named comparison prints one header line naming both
+sides and their short hashes before the per-file blocks. Edits are
+grouped git-style: each hunk
 carries a `@@ -a,b +c,d @@` header, keeps three unchanged lines of
 context, and hunks merge when their context would touch. Files whose
 line counts multiply past the table budget get a notice instead of a
 stall. Colors (red removals, green additions, cyan headers) appear only
 when stdout is a terminal.
+
+## Log
+
+`log` walks from HEAD — or from whatever revision the caller names, the
+same `resolve_target` set diff and merge accept — collecting every
+commit reachable over both parent edges of each merge commit (a visited
+set keeps diamond histories from looping), then sorts newest first by
+ISO timestamp with the commit id breaking ties. A positive `-n N` caps
+the printout after the sort, so it always shows the newest N of the
+walked history; `--max-count` is an alias. A second starting ref is
+refused: the walk covers one history at a time.
 
 ## Blame
 

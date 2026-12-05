@@ -14,11 +14,11 @@ in thirteen source files and a handful of headers:
 
 | File | Responsibility | ~LOC |
 | --- | --- | --- |
-| `src/main.cpp` | argv dispatch, exit codes, help text | ~370 |
-| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~220 |
-| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore, clone | ~1400 |
-| `src/Refs.cpp` | branches, tags, the three-way merge machinery, symbolic HEAD, ancestry walks | ~840 |
-| `src/Remotes.cpp` | the remote table, push (fast-forward + updateInstead), fetch, pull | ~630 |
+| `src/main.cpp` | argv dispatch, exit codes, help text | ~440 |
+| `include/MyGit.hpp` | the `Commit` struct and the `MyGit` class interface | ~250 |
+| `src/MyGit.cpp` | core commands: object store, index, status, diff, ignore, clone | ~1600 |
+| `src/Refs.cpp` | branches, tags, the three-way merge machinery, symbolic HEAD, ancestry walks | ~900 |
+| `src/Remotes.cpp` | the remote table, push (fast-forward + updateInstead), fetch, pull | ~650 |
 | `src/Revert.cpp` | the inverse-commit engine: the merge's roles remapped | ~260 |
 | `src/CherryPick.cpp` | the reapply engine: the merge's roles remapped the other way, plus `--abort` | ~330 |
 | `src/Stash.cpp` | the stash stack; pop replays through the merge engine | ~330 |

@@ -56,10 +56,21 @@ public:
     bool clone_repo(const std::string &src, const std::string &dst);
     bool add(const std::string &filename);
     bool commit(const std::string &message);
-    bool log(bool oneline = false);
+    // history newest first, from HEAD or from any branch/tag/remote-ref/
+    // commit id the caller names; oneline picks the compact form and
+    // limit (when > 0) caps how many of the newest commits print
+    bool log(bool oneline = false, long limit = 0,
+             const std::string &start = "");
     bool checkout(const std::string &target);
     bool status();
-    bool diff(bool staged = false);
+    // the diff is line-based over the snapshots each mode compares:
+    //   no refs        -> unstaged: index vs working tree
+    //                     staged:   last commit vs index
+    //   one ref        -> that snapshot vs the working tree
+    //                     (staged: vs the index)
+    //   two refs       -> snapshot vs snapshot; --staged is refused
+    bool diff(bool staged = false, const std::string &ref_a = "",
+              const std::string &ref_b = "");
     // per-line authorship of a file as committed (HEAD, or the optional
     // branch/tag/commit argument); engine lives in src/Blame.cpp
     bool blame(const std::string &filename, const std::string &at = "");

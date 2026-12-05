@@ -2323,6 +2323,129 @@ fi
 
 cd .. || exit 1
 
+# ---- diff across refs and log limits (since 1.18) -------------------------
+# one repository, three snapshots: base -> a feature branch that adds a
+# file, master adds another. Every diff mode compares its own pair of
+# snapshots, and log starts wherever a ref names - with -n capping the walk
+rm -rf review-lab
+mkdir review-lab
+cd review-lab || exit 1
+"$MYGIT" init >/dev/null
+printf 'base line\n' > shared.txt
+"$MYGIT" add shared.txt >/dev/null
+"$MYGIT" commit -m "base commit" >/dev/null
+base_id=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+"$MYGIT" checkout -b feature >/dev/null
+printf 'feature line\n' > feature.txt
+"$MYGIT" add feature.txt >/dev/null
+"$MYGIT" commit -m "feature commit" >/dev/null
+feature_id=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+"$MYGIT" checkout master >/dev/null
+printf 'master line\n' > master.txt
+"$MYGIT" add master.txt >/dev/null
+"$MYGIT" commit -m "master commit" >/dev/null
+
+out=$("$MYGIT" diff master feature)
+check "the two-ref diff names both snapshots" \
+    "diff between 'master' (" "$out"
+check "the two-ref diff names the second snapshot too" "'feature' (" "$out"
+check "the two-ref diff shows the feature file as added" \
+    "feature.txt (new file)" "$out"
+check "the two-ref diff shows the feature content" "+feature line" "$out"
+check "the two-ref diff shows the master file as missing there" \
+    "master.txt (deleted)" "$out"
+out=$("$MYGIT" diff feature master)
+check "the reversed two-ref diff flips the file sides" \
+    "master.txt (new file)" "$out"
+out=$("$MYGIT" diff master master | tail -n +2)
+check_empty "two identical snapshots produce no file blocks" "$out"
+out=$("$MYGIT" diff "${base_id:0:7}" feature)
+check "a commit id prefix works as a diff side" "feature.txt (new file)" "$out"
+"$MYGIT" tag v-base "$base_id" >/dev/null
+out=$("$MYGIT" diff v-base feature)
+check "a tag works as a diff side" "feature.txt (new file)" "$out"
+
+out=$("$MYGIT" diff master nope 2>&1); rc=$?
+expect_fail "a bad diff ref refuses" "$rc"
+check "the diff refusal names the revision" "fatal: bad revision 'nope'" "$out"
+out=$("$MYGIT" diff master feature master 2>&1); rc=$?
+expect_fail "a third diff ref refuses" "$rc"
+check "the three-ref refusal explains itself" "at most two refs" "$out"
+out=$("$MYGIT" diff --staged master feature 2>&1); rc=$?
+expect_fail "'--staged' with two refs refuses" "$rc"
+check "the --staged refusal explains itself" "at most one ref" "$out"
+
+# one-ref diffs: the named snapshot against the working tree (or the index)
+printf 'base line\nedited locally\n' > shared.txt
+out=$("$MYGIT" diff master)
+check "a one-ref diff reaches the working tree" "+edited locally" "$out"
+check "the one-ref diff names the snapshot and side" \
+    "and the working tree" "$out"
+"$MYGIT" add shared.txt >/dev/null
+out=$("$MYGIT" diff --staged master)
+check "a one-ref staged diff reaches the index" "+edited locally" "$out"
+check "the staged one-ref diff names the index" "and the index" "$out"
+"$MYGIT" commit -m "shared edit" >/dev/null
+out=$("$MYGIT" diff master | tail -n +2)
+check_empty "the one-ref diff quiets once everything matches" "$out"
+rm shared.txt
+out=$("$MYGIT" diff master)
+check "a deletion on disk shows in the one-ref diff" "shared.txt (deleted)" "$out"
+"$MYGIT" restore shared.txt >/dev/null
+
+# log limits and starting refs
+out=$("$MYGIT" log --oneline -n 1)
+check "log -n 1 shows the newest commit" "shared edit" "$out"
+if [[ $(echo "$out" | wc -l) -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: log -n 1 prints exactly one line"
+fi
+out=$("$MYGIT" log --oneline -n 2 feature)
+if [[ $(echo "$out" | wc -l) -eq 2 ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: log -n 2 prints exactly two lines"
+fi
+check "the feature walk leads with the feature tip" "$feature_id" "$out"
+check "the feature walk reaches through to the base" "base commit" "$out"
+out=$("$MYGIT" log -n 1)
+if [[ $(echo "$out" | grep -c '^Commit:') -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: full log -n 1 prints one commit block"
+fi
+out=$("$MYGIT" log --oneline "$base_id")
+if [[ $(echo "$out" | wc -l) -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL: log from the base commit sees only the base"
+fi
+check "the base walk shows the base message" "base commit" "$out"
+out=$("$MYGIT" log --oneline feature)
+check "a branch name starts the log walk" "feature commit" "$out"
+check "the log walk from a branch passes the base too" "base commit" "$out"
+out=$("$MYGIT" log nope 2>&1); rc=$?
+expect_fail "a bad log revision refuses" "$rc"
+check "the log refusal names the revision" "fatal: bad revision 'nope'" "$out"
+out=$("$MYGIT" log master feature 2>&1); rc=$?
+expect_fail "a second log ref refuses" "$rc"
+check "the two-ref log refusal explains itself" \
+    "at most one starting ref" "$out"
+out=$("$MYGIT" log -n 2>&1); rc=$?
+expect_fail "'-n' without a number refuses" "$rc"
+out=$("$MYGIT" log -n 0 2>&1); rc=$?
+expect_fail "'-n 0' refuses" "$rc"
+out=$("$MYGIT" log -n abc 2>&1); rc=$?
+expect_fail "'-n abc' refuses" "$rc"
+check "the -n refusal names the bad count" "needs a positive number" "$out"
+
+cd .. || exit 1
+
 echo
 echo "passed: $pass, failed: $fail"
 [[ $fail -eq 0 ]]
