@@ -54,7 +54,7 @@ $ mygit add README.md app.cpp          # one or more files
 Staged file: README.md
 Staged file: app.cpp
 $ mygit commit -m "first snapshot"
-[master d138489] first snapshot - 2 files, 81 bytes
+[master 50f31c8] first snapshot - 2 files, 81 bytes
 
 # edit app.cpp, then look at what changed before staging it
 $ mygit diff
@@ -68,19 +68,19 @@ diff -- app.cpp
 $ mygit add app.cpp
 Staged file: app.cpp
 $ mygit commit -m "handle empty args"
-[master 410a9e5] handle empty args - 2 files, 90 bytes
+[master 66c9838] handle empty args - 2 files, 90 bytes
 
 $ mygit log --oneline
-* 410a9e5 handle empty args
-* d138489 first snapshot
+* 66c9838 handle empty args
+* 50f31c8 first snapshot
 
-# branch off and work on the branch
-$ mygit checkout -b json-support
-Switched to a new branch 'json-support'
+# stage the next edit, then branch off to land it there
 $ mygit add app.cpp
 Staged file: app.cpp
+$ mygit checkout -b json-support
+Switched to a new branch 'json-support'
 $ mygit commit -m "main takes argv"
-[json-support fa14606] main takes argv - 2 files, 111 bytes
+[json-support 9125f77] main takes argv - 2 files, 111 bytes
 
 # meanwhile master moves on too - the histories diverge
 $ mygit checkout master
@@ -88,19 +88,36 @@ Switched to branch 'master'
 $ mygit add app.cpp
 Staged file: app.cpp
 $ mygit commit -m "run calls logit"
-[master d622f26] run calls logit - 2 files, 90 bytes
+[master cf43109] run calls logit - 2 files, 90 bytes
 
 # diverged edits in separated regions resolve automatically
 $ mygit merge json-support
 Auto-merging app.cpp
 Merge made by the three-way merge.
-[master 0ae6b09] Merge branch 'json-support' - 2 files, 111 bytes
+[master aab4c7c] Merge branch 'json-support' - 2 files, 111 bytes
 
 $ mygit tag v0.1
-Created tag 'v0.1' at 0ae6b09
+Created tag 'v0.1' at aab4c7c
 $ mygit status
 On branch master
 nothing to commit, working tree clean
+
+# cap the log to the newest commits, from HEAD or from any ref
+$ mygit log --oneline -n 1
+* aab4c7c Merge branch 'json-support'
+$ mygit log --oneline -n 2 json-support
+* 9125f77 main takes argv
+* 66c9838 handle empty args
+
+# compare any two snapshots - branches, tags and commit ids all speak
+$ mygit diff v0.1 json-support
+diff between 'v0.1' (aab4c7c) and 'json-support' (9125f77)
+diff -- app.cpp
+@@ -1,3 +1,3 @@
+-void run() { logit(); return 0; }
++void run() { return logit(), 0; }
+ void logit() {}
+ int main(int argc, char **argv) { return run(); }
 ```
 
 `mygit help` prints the full command list.
@@ -113,8 +130,8 @@ nothing to commit, working tree clean
 | `clone <src> [dst]` | copy an existing repository across local paths: store verbatim, HEAD's tree materialized, runtime state stays behind |
 | `add <path>...` | stage files; a directory stages everything under it, `.` stages all, `-A`/`--all` alias `.` (`.mygitignore` respected) |
 | `commit -m <msg>` | snapshot the staging area |
-| `log [--oneline]` | walk the commit chain, newest first |
-| `diff [--staged]` | git-style line diff with `@@` hunk headers: tree vs index, or index vs HEAD |
+| `log [--oneline] [-n N] [ref]` | walk the commit chain, newest first, from HEAD or from any branch/tag/remote-tracking ref/commit id; `-n N` caps the printout to the newest N after the sort |
+| `diff [--staged] [ref] [ref]` | git-style line diff with `@@` hunk headers: no ref compares tree vs index or index vs HEAD, one ref compares that snapshot to the working tree (or the index with `--staged`), two refs compare the two snapshots directly |
 | `blame <file> [rev]` | who last touched each line of the committed file; merges credit the branch commits, an optional branch/tag/commit looks back in time |
 | `status` | staged, unstaged and untracked changes |
 | `branch [name]` | list branches, or create one; `-d`/`-D` delete |
@@ -372,7 +389,7 @@ source completion/mygit.bash   # or drop it into
 
 ## Tests
 
-`scripts/test.sh` runs 649 end-to-end checks in a throwaway directory — the
+`scripts/test.sh` runs 688 end-to-end checks in a throwaway directory — the
 happy path (init, clone, add, commit, diff, show, log, blame, branch, merge,
 revert, cherry-pick, grep, tag, restore, checkout, cat-file, remote, push,
 fetch, pull) plus the error paths (double init, missing
@@ -401,7 +418,14 @@ parent's work following, the conflict flow (markers, the `Unmerged paths:`
 section, `status` naming the pick, commit refused until resolved), the
 single-parent resolution commit leaving no state behind, `--abort`
 restoring the pre-pick tree and refusing when nothing is in progress,
-and every guard (dirty tree, bad revision, `-m` on a non-merge). One
+and every guard (dirty tree, bad revision, `-m` on a non-merge). Since
+1.18 the suite also pins the review surfaces: every `diff` mode (two refs,
+a ref against the working tree, a ref against the index, reversed sides,
+identical snapshots, commit-prefix and tag sides, and the `--staged`-with-
+two-refs and three-ref refusals) and every `log` surface (`-n` capping in
+both forms, a branch, a bare commit id and a tag as the walk start, and
+the bad-revision, missing-number, non-positive and two-starting-refs
+refusals). One
 check computes the expected SHA-256 independently of the tool
 (coreutils `sha256sum`, or `shasum`/`openssl` where that doesn't exist) and
 verifies the object store actually named the object that way:

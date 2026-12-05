@@ -11,7 +11,7 @@ material: [ARCHITECTURE.md](ARCHITECTURE.md) for the code,
 No, and it is not trying to be. It implements the daily core loop —
 init (or a local clone of an existing repository)/add/commit/log/diff/status,
 branches, three-way merges with conflict
-markers, tags, checkout — from scratch, in about 3,200 lines of
+markers, tags, checkout — from scratch, in about 6,000 lines of
 dependency-free C++17. No network remotes, no packfiles, no zlib (clone
 works across local paths only). The
 goal is understanding how a VCS works, which means owning every layer:
@@ -71,6 +71,20 @@ to a plain conflict), edits with no unchanged line
 between them conflict, add/add over an empty base always conflicts, and
 histories with no common ancestor are refused as unrelated. The exact
 algorithms are in [INTERNALS.md](INTERNALS.md#merge).
+
+## How do I see what a branch changed without switching to it?
+
+`diff` takes refs. `mygit diff master feature` compares the two
+snapshots directly (branches, tags, remote-tracking refs and commit ids
+— full or prefix — all resolve, the same set `merge` accepts), and the
+output is the same git-style hunk diff with a header line naming both
+sides. One ref reaches the working tree: `mygit diff feature` shows what
+would change if you took feature's snapshot now, and `mygit diff
+--staged feature` compares it to the index instead. To read history,
+`mygit log --oneline feature` walks the branch from its tip, and
+`mygit log --oneline -n 5 master` caps the walk to the newest five
+commits — flags and the starting ref combine freely, so a quick review
+is one command with no checkout and no dirty-tree risk.
 
 ## Who last touched each line? How does `blame` work across merges?
 
