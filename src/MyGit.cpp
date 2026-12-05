@@ -13,6 +13,7 @@
 #include <chrono>
 #include <set>
 #include <sys/stat.h>
+#include <optional>
 #ifndef _WIN32
 #include <sys/wait.h> // WIFEXITED / WEXITSTATUS for hook exit codes
 #endif
@@ -180,6 +181,15 @@ bool MyGit::add(const string &filename)
     if (filename == "-A" || filename == "--all")
         return add(".");
 
+    // every on-disk format is line-based, so a path holding a line break
+    // could never round-trip; refusing here beats corrupting the index
+    if (filename.find('\n') != string::npos || filename.find('\r') != string::npos)
+    {
+        cerr << "error: '" << filename
+             << "': paths with line breaks cannot be tracked." << endl;
+        return false;
+    }
+
     // one stat decides both questions: is it there, and is it a directory
     struct stat info;
     if (stat(filename.c_str(), &info) != 0)
@@ -271,6 +281,15 @@ bool MyGit::add(const string &filename)
 // read/write a single time instead of once per file
 bool MyGit::stage_file(const string &path, map<string, string> &index)
 {
+    // directory walks can surface paths with line breaks on POSIX; the
+    // line-based formats cannot hold them, so they refuse instead of
+    // silently mis-parsing later
+    if (path.find('\n') != string::npos || path.find('\r') != string::npos)
+    {
+        cerr << "error: '" << path
+             << "': paths with line breaks cannot be tracked." << endl;
+        return false;
+    }
     string content = read_file(path);
     string file_hash = hash_content(content);
     write_file(objects_dir + "/" + file_hash, content);
@@ -649,21 +668,94 @@ void MyGit::write_file(const string &path, const string &content)
     f << content;
 }
 
+// one "hash path" line as written since 1.17: the hash is a fixed 64
+// hex character field followed by one space, the path is everything
+// after it - spaces included, which is the whole point of the format
+optional<pair<string, string>> parse_hash_first(const string &line)
+{
+    if (line.size() < 66 || line[64] != ' ' ||
+        !looks_like_commit_id(line.substr(0, 64)))
+        return nullopt;
+    return make_pair(line.substr(65), line.substr(0, 64));
+}
+
+// one "path hash" line as written before 1.17: the hash is the last
+// token, the path is everything before it. Paths with spaces never fit
+// this shape, but the reader recovers them anyway, which is kinder than
+// the old >> split that turned "my notes.txt" into a broken entry
+optional<pair<string, string>> parse_hash_last(const string &line)
+{
+    const size_t sp = line.rfind(' ');
+    if (sp == string::npos || sp == 0 || sp + 1 >= line.size())
+        return nullopt;
+    const string hash = line.substr(sp + 1);
+    if (!looks_like_commit_id(hash))
+        return nullopt;
+    return make_pair(line.substr(0, sp), hash);
+}
+
+// one file->hash pair from a commit record, old (path first) or new
+// (hash first, since 1.17). The hash is always exactly 64 lowercase hex
+// characters, so the shape usually decides; a path that is itself
+// hash-shaped makes both readings fit, and then object existence breaks
+// the tie - a real hash names an object that exists, a file named like
+// a hash does not
+optional<pair<string, string>> parse_hash_path_line(
+    const string &line, const function<bool(const string &)> &object_exists)
+{
+    const auto first = parse_hash_first(line);
+    const auto last = parse_hash_last(line);
+    if (first && !last)
+        return first;
+    if (!first && last)
+        return last;
+    if (first && last)
+        return object_exists(first->second) ? first : last;
+    return nullopt;
+}
+
 map<string, string> MyGit::load_index()
 {
     map<string, string> idx;
     ifstream f(index_file.c_str());
-    string name, hash_val;
-    while (f >> name >> hash_val)
-        idx[name] = hash_val;
+    vector<string> lines;
+    string line;
+    while (getline(f, line))
+        lines.push_back(line);
+
+    // format 2 (since 1.17) opens with a marker line and keeps the hash
+    // first, so paths hold spaces; older files carry no marker and read
+    // with the last-token-is-hash rule. Any command that writes the
+    // index writes format 2, so the migration happens on the first
+    // staging write - no user step, no one-way door
+    size_t start = 0;
+    bool v2 = !lines.empty() && lines[0] == index_format_marker;
+    if (v2)
+        start = 1;
+
+    for (size_t i = start; i < lines.size(); ++i)
+    {
+        const string &row = lines[i];
+        if (row.empty())
+            continue;
+        auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
+        if (!entry)
+        {
+            cerr << "warning: skipping a malformed line " << (i + 1)
+                 << " in " << index_file << endl;
+            continue;
+        }
+        idx[entry->first] = entry->second;
+    }
     return idx;
 }
 
 void MyGit::save_index(const map<string, string> &idx)
 {
     ofstream f(index_file.c_str());
+    f << index_format_marker << "\n";
     for (auto const &item : idx)
-        f << item.first << " " << item.second << endl;
+        f << item.second << " " << item.first << "\n";
 }
 
 void MyGit::save_commit_object(const Commit &c)
@@ -676,8 +768,11 @@ void MyGit::save_commit_object(const Commit &c)
         f << c.second_parent_id << "\n";
     f << c.timestamp << "\n"
       << c.message << "\n--FILES--\n";
+    // pair lines are hash-first since 1.17, so paths hold spaces; the
+    // commit id input below is untouched, which keeps every pre-1.17
+    // history's ids computable by this build
     for (auto const &item : c.files)
-        f << item.first << " " << item.second << endl;
+        f << item.second << " " << item.first << "\n";
 }
 
 // commit ids are 64 lowercase hex chars; the ISO timestamp always
@@ -694,8 +789,10 @@ bool looks_like_commit_id(const string &line)
 }
 
 // one parser for the record layout, used on this store (load_commit_object)
-// and on other repositories' stores (remotes, src/Remotes.cpp)
-Commit parse_commit_record(istream &f, const string &hash)
+// and on other repositories' stores (remotes, src/Remotes.cpp); the
+// object_exists predicate decides the rare hash-shaped-path tie
+Commit parse_commit_record(istream &f, const string &hash,
+                           const function<bool(const string &)> &object_exists)
 {
     Commit c;
     c.id = hash;
@@ -714,9 +811,18 @@ Commit parse_commit_record(istream &f, const string &hash)
     string line;
     while (getline(f, line) && line != "--FILES--")
         ;
-    string n, h_val;
-    while (f >> n >> h_val)
-        c.files[n] = h_val;
+    // pair lines read in either format (see parse_hash_path_line); a
+    // line that fits neither shape marks a corrupt record, which reads
+    // as a missing commit - the honest failure, never a wrong history
+    while (getline(f, line))
+    {
+        if (line.empty())
+            continue;
+        auto entry = parse_hash_path_line(line, object_exists);
+        if (!entry)
+            return Commit();
+        c.files[entry->first] = entry->second;
+    }
     return c;
 }
 
@@ -725,7 +831,8 @@ Commit MyGit::load_commit_object(const string &hash)
     ifstream f((commits_dir + "/" + hash).c_str());
     if (!f)
         return Commit();
-    return parse_commit_record(f, hash);
+    return parse_commit_record(f, hash, [this](const string &candidate)
+                               { return file_exists(objects_dir + "/" + candidate); });
 }
 
 // HEAD is symbolic ("ref: refs/heads/<name>") in repos created since 1.3.
@@ -765,14 +872,25 @@ bool MyGit::merge_in_progress()
     return file_exists(merge_head_file);
 }
 
-// the conflicts file lists one unmerged path per line as "<kind> <path>"
+// the conflicts file lists one unmerged path per line as "<kind> <path>",
+// path last so paths hold spaces; the kind is a fixed word, so the first
+// token ends at the first space. Older files read identically, since
+// their paths were single tokens too
 vector<pair<string, string>> MyGit::load_conflicts()
 {
     vector<pair<string, string>> out;
     ifstream f(conflicts_file.c_str());
-    string kind, path;
-    while (f >> kind >> path)
-        out.push_back({kind, path});
+    string line;
+    while (getline(f, line))
+    {
+        line.erase(remove(line.begin(), line.end(), '\r'), line.end());
+        if (line.empty())
+            continue;
+        const size_t sp = line.find(' ');
+        if (sp == string::npos || sp + 1 >= line.size())
+            continue;
+        out.push_back({line.substr(0, sp), line.substr(sp + 1)});
+    }
     return out;
 }
 
