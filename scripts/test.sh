@@ -588,7 +588,8 @@ out=$("$MYGIT" tag -d tmp-tag 2>&1); check "tag deleted" "Deleted tag 'tmp-tag'"
 out=$("$MYGIT" tag 2>&1 | grep -c "tmp-tag"); check "deleted tag leaves the list" "0" "$out"
 
 # ---- cat-file ----------------------------------------------------------
-obj=$(awk '$1=="hello.txt"{print $2}' .mygit/index)
+# format 2 index: the hash is the first field, the path the second
+obj=$(awk '$2=="hello.txt"{print $1}' .mygit/index)
 out=$("$MYGIT" cat-file "$obj" 2>&1); check "cat-file dumps an object" "hello mygit" "$out"
 out=$("$MYGIT" cat-file "${obj:0:10}" 2>&1); check "cat-file resolves a prefix" "hello mygit" "$out"
 top=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
@@ -2102,6 +2103,223 @@ check "help documents push" "push <remote>" "$out"
 check "help documents fetch" "fetch" "$out"
 check "help documents pull" "pull <remote>" "$out"
 check "help documents remote add" "remote add" "$out"
+
+# ---- paths with spaces (index format 2, since 1.17) ----------------------
+# the index and the commit records used to split paths on whitespace, so
+# a name like "my notes.txt" silently mis-parsed. Format 2 lists the hash
+# first (a fixed 64-hex field) and the path last, spaces included; old
+# files read with the last-token-is-hash rule and upgrade on the first
+# write. The whole daily loop runs on such names here
+rm -rf spaces-lab
+mkdir spaces-lab
+cd spaces-lab || exit 1
+
+"$MYGIT" init >/dev/null
+printf 'note one\n' > "my notes.txt"
+mkdir "a dir"
+printf 'deep content\n' > "a dir/inner file.txt"
+out=$("$MYGIT" add "my notes.txt" "a dir/inner file.txt" 2>&1)
+check "add stages a spaced file" "Staged file: my notes.txt" "$out"
+check "add stages a spaced nested file" "Staged file: a dir/inner file.txt" "$out"
+out=$("$MYGIT" commit -m "spaces work" 2>&1)
+check "commit takes spaced paths" "spaces work" "$out"
+out=$(head -1 .mygit/index)
+check "the index opens with the format marker" "mygit-index 2" "$out"
+out=$("$MYGIT" status 2>&1 | tail -1)
+check "status is clean over spaced paths" "nothing to commit, working tree clean" "$out"
+
+printf 'edited note\n' > "my notes.txt"
+out=$("$MYGIT" diff 2>&1)
+check "diff shows a spaced path" "diff -- my notes.txt" "$out"
+"$MYGIT" add "my notes.txt" >/dev/null
+out=$("$MYGIT" diff --staged 2>&1)
+check "diff --staged shows a spaced path" "my notes.txt" "$out"
+"$MYGIT" restore --staged "my notes.txt" >/dev/null
+"$MYGIT" restore "my notes.txt" >/dev/null
+out=$(cat "my notes.txt")
+check "restore puts the committed content back" "note one" "$out"
+
+# diverged branches whose edits ride on spaced paths
+"$MYGIT" checkout -b rival >/dev/null
+printf 'rival side\n' > "my notes.txt"
+"$MYGIT" add "my notes.txt" >/dev/null
+"$MYGIT" commit -m "rival edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'deep edit\n' > "a dir/inner file.txt"
+"$MYGIT" add "a dir/inner file.txt" >/dev/null
+"$MYGIT" commit -m "master edit" >/dev/null
+out=$("$MYGIT" merge rival 2>&1)
+check "merge auto-merges a spaced path" "Auto-merging my notes.txt" "$out"
+check "the spaced file carries the rival edit" "rival side" "$(cat "my notes.txt")"
+check "the nested spaced file keeps the master edit" "deep edit" "$(cat "a dir/inner file.txt")"
+
+# the conflict flow names and resolves spaced paths
+"$MYGIT" checkout -b clash >/dev/null
+printf 'clash side\n' > "my notes.txt"
+"$MYGIT" add "my notes.txt" >/dev/null
+"$MYGIT" commit -m "clash edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+printf 'master side\n' > "my notes.txt"
+"$MYGIT" add "my notes.txt" >/dev/null
+"$MYGIT" commit -m "master clash" >/dev/null
+out=$("$MYGIT" merge clash 2>&1); rc=$?
+expect_fail "a spaced-path conflict exits nonzero" "$rc"
+check "the conflict names the spaced path" \
+    "CONFLICT (content): Merge conflict in my notes.txt" "$out"
+out=$("$MYGIT" status 2>&1)
+check "status lists the spaced unmerged path" "both modified: my notes.txt" "$out"
+out=$(cat .mygit/conflicts)
+check "the conflicts file keeps the spaced path intact" \
+    "content my notes.txt" "$out"
+printf 'resolved together\n' > "my notes.txt"
+"$MYGIT" add "my notes.txt" >/dev/null
+out=$("$MYGIT" commit -m "resolve spaced" 2>&1)
+check "the resolution concludes the merge" "resolve spaced" "$out"
+check "the file carries the resolution" "resolved together" "$(cat "my notes.txt")"
+
+# stash parks and returns a spaced edit
+printf 'wip note\n' > "my notes.txt"
+out=$("$MYGIT" stash 2>&1)
+check "stash parks a spaced edit" "Saved working directory" "$out"
+out=$("$MYGIT" status 2>&1 | tail -1)
+check "the tree is clean after stashing" "nothing to commit, working tree clean" "$out"
+"$MYGIT" stash pop >/dev/null
+out=$(cat "my notes.txt")
+check "stash pop returns the spaced edit" "wip note" "$out"
+"$MYGIT" restore "my notes.txt" >/dev/null
+
+# grep and blame over spaced names
+printf 'find me here\n' > "another file.txt"
+"$MYGIT" add "another file.txt" >/dev/null
+"$MYGIT" commit -m "another file" >/dev/null
+out=$("$MYGIT" grep "find me" 2>&1)
+check "grep reports a spaced path" "another file.txt:1:find me here" "$out"
+out=$("$MYGIT" blame "another file.txt" 2>&1)
+check "blame reads a spaced path" "find me here" "$out"
+
+# cherry-pick and revert speak spaced paths
+printf 'pick me\n' > "pick file.txt"
+"$MYGIT" add "pick file.txt" >/dev/null
+"$MYGIT" commit -m "pick target" >/dev/null
+PICK=$("$MYGIT" log --oneline | head -1 | awk '{print $2}')
+"$MYGIT" revert "$PICK" >/dev/null
+out=$("$MYGIT" status 2>&1 | tail -1)
+check "revert removes the spaced file again" "nothing to commit, working tree clean" "$out"
+"$MYGIT" cherry-pick "$PICK" >/dev/null
+out=$(cat "pick file.txt")
+check "cherry-pick brings the spaced file back" "pick me" "$out"
+out=$("$MYGIT" log --oneline | head -1)
+check "the pick names its source commit" "cherry picked" "$out"
+
+# clone into a name with spaces, then talk across repositories
+cd .. || exit 1
+out=$("$MYGIT" clone spaces-lab "clone dst with space" 2>&1)
+check "clone into a spaced destination" "done." "$out"
+out=$(cat "clone dst with space/my notes.txt")
+check "the clone carries the spaced file" "resolved together" "$out"
+out=$(cat "clone dst with space/pick file.txt")
+check "the clone carries the picked file" "pick me" "$out"
+cd "clone dst with space" || exit 1
+printf 'remote edit\n' > "a dir/inner file.txt"
+"$MYGIT" add "a dir/inner file.txt" >/dev/null
+"$MYGIT" commit -m "remote side" >/dev/null
+printf 'pushed from the clone\n' > "push me.txt"
+"$MYGIT" add "push me.txt" >/dev/null
+"$MYGIT" commit -m "push side" >/dev/null
+cd ../spaces-lab || exit 1
+"$MYGIT" remote add origin "../clone dst with space" >/dev/null
+out=$("$MYGIT" pull origin master 2>&1)
+check "pull moves a spaced path across repos" "Fast-forward" "$out"
+out=$(cat "a dir/inner file.txt")
+check "the pulled spaced file carries the remote edit" "remote edit" "$out"
+printf 'local push\n' > "local push.txt"
+"$MYGIT" add "local push.txt" >/dev/null
+"$MYGIT" commit -m "local side" >/dev/null
+out=$("$MYGIT" push origin master 2>&1)
+check "push moves a spaced path out" "master -> master" "$out"
+out=$(cat "../clone dst with space/local push.txt")
+check "the pushed file lands in the remote checkout" "local push" "$out"
+out=$(cd "../clone dst with space" && "$MYGIT" status 2>&1)
+check "the remote checkout stays clean over spaced paths" \
+    "working tree clean" "$out"
+
+# a path that is itself hash-shaped: the reader must not mistake the file
+# name for the object hash - object existence breaks the tie
+HEX=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+printf 'hex content\n' > "$HEX"
+out=$("$MYGIT" add "$HEX" 2>&1)
+check "a hash-shaped path stages" "Staged file: $HEX" "$out"
+"$MYGIT" commit -m "hex named" >/dev/null
+out=$("$MYGIT" status 2>&1 | tail -1)
+check "the hash-shaped path commits clean" "nothing to commit, working tree clean" "$out"
+cd .. || exit 1
+"$MYGIT" clone spaces-lab "hex clone" >/dev/null
+out=$(cat "hex clone/$HEX")
+check "a hash-shaped path survives the clone" "hex content" "$out"
+cd "hex clone" || exit 1
+"$MYGIT" checkout -b hexfeather >/dev/null
+printf 'hex edited\n' > "$HEX"
+"$MYGIT" add "$HEX" >/dev/null
+"$MYGIT" commit -m "hex edit" >/dev/null
+"$MYGIT" checkout master >/dev/null
+out=$(cat "$HEX")
+check "the hash-shaped path round-trips checkout" "hex content" "$out"
+cd .. || exit 1
+
+# ---- the format 1 migration ----------------------------------------------
+# a repository last touched by a pre-1.17 binary: path-first index, no
+# marker. It reads with the old rule and upgrades on the first write
+rm -rf migrate-lab
+mkdir migrate-lab
+cd migrate-lab || exit 1
+"$MYGIT" init >/dev/null
+printf 'v1 content\n' > old.txt
+printf 'v1 spaced\n' > "spaced file.txt"
+"$MYGIT" add old.txt "spaced file.txt" >/dev/null
+"$MYGIT" commit -m "v1 base" >/dev/null
+h_old=$(grep ' old.txt$' .mygit/index | cut -d' ' -f1)
+h_sp=$(grep ' spaced file.txt$' .mygit/index | cut -d' ' -f1)
+printf 'old.txt %s\nspaced file.txt %s\n' "$h_old" "$h_sp" > .mygit/index
+out=$("$MYGIT" status 2>&1 | tail -1)
+check "a format 1 index still reads, spaced path included" \
+    "nothing to commit, working tree clean" "$out"
+printf 'v1 edited\n' > old.txt
+"$MYGIT" add old.txt >/dev/null
+out=$(head -1 .mygit/index)
+check "the first staging write upgrades the index" "mygit-index 2" "$out"
+out=$("$MYGIT" commit -m "migrated" 2>&1)
+check "the migrated index commits" "migrated" "$out"
+out=$(cat "spaced file.txt")
+check "the spaced file survives the migration" "v1 spaced" "$out"
+
+# a commit record left by a pre-1.17 binary: path-first pair lines
+alien_id=$(printf 'spaced-alien' | sha256_stdin)
+alien_obj=$(printf 'alien spaced content\n' | sha256_stdin)
+printf 'alien spaced content\n' > ".mygit/objects/$alien_obj"
+printf '\n2026-01-01T00:00:00.000000\nold spaced history\n--FILES--\nold spaced note.txt %s\n' \
+    "$alien_obj" > ".mygit/commits/$alien_id"
+"$MYGIT" checkout "$alien_id" >/dev/null
+out=$(cat "old spaced note.txt")
+check "a format 1 commit record reads, spaced path included" \
+    "alien spaced content" "$out"
+out=$("$MYGIT" log --oneline 2>&1 | head -1)
+check "the old-format commit shows in the log" "old spaced history" "$out"
+"$MYGIT" checkout master >/dev/null
+
+# line breaks never fit the line-based formats, so add refuses them up
+# front - a walk and a named file both say no
+if [[ "$windows" -eq 0 ]]; then
+    printf 'x' > $'br\neak.txt'
+    out=$("$MYGIT" add . 2>&1); rc=$?
+    expect_fail "the directory walk refuses a line-break path" "$rc"
+    check "the walk refusal explains itself" \
+        "paths with line breaks cannot be tracked" "$out"
+    out=$("$MYGIT" add $'br\neak.txt' 2>&1); rc=$?
+    expect_fail "a named line-break path refuses" "$rc"
+    check "the refusal explains itself" \
+        "paths with line breaks cannot be tracked" "$out"
+    rm -f $'br\neak.txt'
+fi
 
 cd .. || exit 1
 
