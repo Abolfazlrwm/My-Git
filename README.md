@@ -32,6 +32,16 @@ filesystem paths; network transport and packfiles are not implemented. The
 core is written from scratch in C++17, including SHA-256, line diffing and
 three-way merge logic.
 
+### Check a repository before backing it up
+
+Run `mygit verify-store` in the repository root while no other MyGit command
+is writing. It reads every loose file object and commit, including stash and
+unreachable records. It checks SHA-256 identities, both parents of merges,
+and each commit's file-object references. It exits nonzero on the first
+error and never modifies the store. A clean result does **not** verify the
+index, refs, working tree, or that a backup contains the intended branch.
+It is not a safety check for repositories from untrusted sources.
+
 ## Contents
 
 - [Build](#build)

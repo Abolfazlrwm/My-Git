@@ -18,6 +18,7 @@ struct Commit
     std::string message;
     std::string timestamp;
     std::map<std::string, std::string> files;
+    std::string compute_id() const;
 };
 
 // commit-record parsing shared by this store and other repositories'
@@ -63,6 +64,7 @@ public:
              const std::string &start = "");
     bool checkout(const std::string &target);
     bool status();
+    bool verify_store();
     // the diff is line-based over the snapshots each mode compares:
     //   no refs        -> unstaged: index vs working tree
     //                     staged:   last commit vs index

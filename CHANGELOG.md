@@ -4,6 +4,14 @@ All notable changes to MyGit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- `mygit verify-store` verifies stored blob and commit identities and their links without modifying a repository. SHA-256 can now verify a file using a fixed-size buffer.
+- Push and fetch transfer parents before children and publish complete records before their refs. Incoming blob bytes are checked before publication. Failed transfers exit nonzero.
+- Checkout, merge and push to a checked-out branch refuse obstructing files. Ordinary checkout and non-no-op merge also refuse a staged index; `checkout -b` continues to carry local changes.
+- Staging the removal of the final tracked file now creates a valid empty snapshot. Single-file restore no longer replaces an edited file with empty bytes when its source object is missing.
+- Index, commit and ref updates in the core snapshot and local-transfer paths use checked same-filesystem replacement. This is per-file protection, not a multi-file transaction or a power-loss guarantee.
+
 ## [1.18.0] - 2026-12-05
 
 ### Added

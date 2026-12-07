@@ -102,11 +102,7 @@ bool MyGit::stash()
     c.message = msg.str();
     c.timestamp = get_current_time();
     c.files = snapshot;
-    stringstream idsrc;
-    idsrc << c.parent_id << c.second_parent_id << c.message << c.timestamp;
-    for (auto const &item : c.files)
-        idsrc << item.first << item.second;
-    c.id = hash_content(idsrc.str());
+    c.id = c.compute_id();
     save_commit_object(c);
 
     vector<string> entries = load_stash();
