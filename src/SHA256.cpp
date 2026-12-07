@@ -1,6 +1,10 @@
 #include "SHA256.hpp"
 
+#include <array>
 #include <cstdio>
+#include <cstring>
+#include <istream>
+#include <stdexcept>
 
 namespace hashing
 {
@@ -72,30 +76,59 @@ namespace hashing
             h[0] += a; h[1] += b; h[2] += c; h[3] += d;
             h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
         }
-    }
-
-    std::string sha256_hex(const std::string &input)
-    {
-        uint32_t h[8] = {
+        constexpr std::array<uint32_t, 8> initial = {
             0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
             0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
         };
 
-        // message padding: 0x80, zeros up to 56 mod 64, then the bit length
-        uint64_t bit_len = static_cast<uint64_t>(input.size()) * 8;
-        std::string padded = input;
-        padded.push_back('\x80');
-        while (padded.size() % 64 != 56)
-            padded.push_back('\0');
-        for (int shift = 56; shift >= 0; shift -= 8)
-            padded.push_back(static_cast<char>((bit_len >> shift) & 0xff));
+        std::string finish(std::array<uint32_t, 8>& state, const uint8_t* remainder,
+                           size_t count, uint64_t total_bytes)
+        {
+            // Padding needs at most two blocks; never duplicate the input.
+            uint8_t tail[128]{};
+            if (count)
+                std::memcpy(tail, remainder, count);
+            tail[count] = 0x80;
+            const size_t end = count < 56 ? 64 : 128;
+            const uint64_t bits = total_bytes * 8;
+            for (size_t i = 0; i < 8; ++i)
+                tail[end - 1 - i] = static_cast<uint8_t>(bits >> (8 * i));
+            for (size_t i = 0; i < end; i += 64)
+                process_block(tail + i, state.data());
+            char hex[65];
+            for (size_t i = 0; i < state.size(); ++i)
+                std::snprintf(hex + i * 8, 9, "%08x", state[i]);
+            return std::string(hex, 64);
+        }
+    }
 
-        for (size_t off = 0; off < padded.size(); off += 64)
-            process_block(reinterpret_cast<const uint8_t *>(padded.data()) + off, h);
+    std::string sha256_hex(const std::string &input)
+    {
+        auto state = initial;
+        const auto bytes = reinterpret_cast<const uint8_t*>(input.data());
+        const size_t whole = input.size() - input.size() % 64;
+        for (size_t i = 0; i < whole; i += 64)
+            process_block(bytes + i, state.data());
+        return finish(state, bytes + whole, input.size() - whole, input.size());
+    }
 
-        char out[65];
-        for (int i = 0; i < 8; ++i)
-            snprintf(out + i * 8, 9, "%08x", h[i]);
-        return std::string(out, 64);
+    std::string sha256_hex(std::istream &input)
+    {
+        auto state = initial;
+        std::array<uint8_t, 8192> buffer;
+        uint64_t length = 0;
+        for (;;)
+        {
+            input.read(reinterpret_cast<char*>(buffer.data()), buffer.size());
+            const auto count = static_cast<size_t>(input.gcount());
+            if (input.bad() || (input.fail() && !input.eof()))
+                throw std::runtime_error("read failed while hashing");
+            length += count;
+            const size_t whole = count - count % 64;
+            for (size_t i = 0; i < whole; i += 64)
+                process_block(buffer.data() + i, state.data());
+            if (input.eof())
+                return finish(state, buffer.data() + whole, count - whole, length);
+        }
     }
 }

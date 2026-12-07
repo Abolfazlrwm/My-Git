@@ -403,11 +403,7 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
     // and the exact content being committed, so identical snapshots
     // collapse to one id; with an empty second parent the input matches
     // the pre-merge format byte for byte, keeping old ids stable
-    stringstream ss;
-    ss << c.parent_id << c.second_parent_id << c.message << c.timestamp;
-    for (auto const &item : c.files)
-        ss << item.first << item.second;
-    c.id = hash_content(ss.str());
+    c.id = c.compute_id();
 
     // sum up the byte size of every object going into this snapshot
     size_t total_bytes = 0;

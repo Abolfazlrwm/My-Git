@@ -2508,6 +2508,44 @@ expect_fail "restore refuses a missing object" "$rc"
 check "missing-object refusal preserves the working copy" "in-progress edit" "$(cat note)"
 cd .. || exit 1
 
+# Exercise both SHA entry points across padding, block and stream boundaries.
+mkdir verification && cd verification || exit 1
+"$MYGIT" init >/dev/null
+out=$("$MYGIT" verify-store 2>&1); rc=$?
+expect_ok "empty store verifies" "$rc"
+check "empty inventory reported" "Verified 0 object(s) and 0 commit(s)" "$out"
+for size in 0 1 55 56 63 64 65 119 120 8191 8192 8193; do
+    dd if=/dev/zero of="blob-$size" bs=1 count="$size" 2>/dev/null
+    expected=$(sha256_stdin < "blob-$size")
+    "$MYGIT" add "blob-$size" >/dev/null
+    check_file "hash matches external SHA-256 at length $size" ".mygit/objects/$expected"
+done
+"$MYGIT" commit -m base >/dev/null
+parent=$(cat .mygit/refs/heads/master)
+printf 'second snapshot' > text
+"$MYGIT" add text >/dev/null
+"$MYGIT" commit -m next >/dev/null
+out=$("$MYGIT" verify-store 2>&1); rc=$?
+expect_ok "complete history and streamed hashes verify" "$rc"
+check "reports the complete inventory" "Verified 13 object(s) and 2 commit(s)" "$out"
+blob=$(sha256_stdin < text)
+mv ".mygit/objects/$blob" original
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a missing referenced blob" "$rc"
+printf 'different bytes' > ".mygit/objects/$blob"
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects changed object bytes" "$rc"
+mv original ".mygit/objects/$blob"
+mv ".mygit/commits/$parent" original
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a missing parent" "$rc"
+mv original ".mygit/commits/$parent"
+sed 's/^base$/edited/' ".mygit/commits/$parent" > changed
+mv changed ".mygit/commits/$parent"
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a changed commit message" "$rc"
+cd .. || exit 1
+
 echo
 echo "passed: $pass, failed: $fail"
 [[ $fail -eq 0 ]]

@@ -11,6 +11,7 @@ void print_help()
     cout << "Usage: mygit <command> [<args>]\n\n";
     cout << "Commands:\n";
     cout << "  init                  create an empty repository (.mygit/)\n";
+    cout << "  verify-store          check stored object and commit integrity (read-only)\n";
     cout << "  clone <src> [dst]     copy an existing MyGit repository locally\n";
     cout << "  add <path>...         stage files; directories recurse, '.' stages all\n";
     cout << "  commit -m <message>   snapshot the staging area\n";
@@ -69,6 +70,10 @@ int main(int argc, char *argv[]) try
     else if (cmd == "version" || cmd == "--version")
     {
         cout << "mygit " << mygit::VERSION << endl;
+    }
+    else if (cmd == "verify-store" && argc == 2)
+    {
+        ok = git.verify_store();
     }
     else if (cmd == "init")
     {
