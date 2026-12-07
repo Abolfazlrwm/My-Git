@@ -1,4 +1,5 @@
 #include "MyGit.hpp"
+#include "Storage.hpp"
 #include "SHA256.hpp"
 #include "Diff.hpp"
 #include "Merge.hpp"
@@ -678,22 +679,7 @@ string MyGit::read_file(const string &path)
 
 void MyGit::write_file(const string &path, const string &content)
 {
-    ofstream f(path.c_str(), ios::binary);
-    if (!f)
-    {
-        // a missing parent directory is the realistic cause: materializing
-        // nested paths ('checkout' restoring src/util/app.cpp, clone's
-        // tree write-out, a conflicted merge file) creates it on demand
-        // and retries. Zero extra syscalls on the common store write.
-        namespace fs = std::filesystem;
-        fs::path parent = fs::path(path).parent_path();
-        if (!parent.empty() && parent != ".")
-        {
-            create_dir(parent.generic_string());
-            f.open(path.c_str(), ios::binary);
-        }
-    }
-    f << content;
+    storage::write(path, content);
 }
 
 // one "hash path" line as written since 1.17: the hash is a fixed 64

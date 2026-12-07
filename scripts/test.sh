@@ -2446,6 +2446,38 @@ check "the -n refusal names the bad count" "needs a positive number" "$out"
 
 cd .. || exit 1
 
+# A local transfer must not advertise a history it could not finish copying.
+mkdir -p transfer-failure/sender transfer-failure/receiver
+cd transfer-failure/receiver || exit 1
+"$MYGIT" init >/dev/null
+cd ../sender || exit 1
+"$MYGIT" init >/dev/null
+printf 'first snapshot\n' > notes
+"$MYGIT" add notes >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" remote add backup ../receiver
+"$MYGIT" push backup >/dev/null
+old_tip=$(cat .mygit/refs/heads/master)
+printf 'next snapshot\n' > notes
+blob=$(sha256_stdin < notes)
+"$MYGIT" add notes >/dev/null
+"$MYGIT" commit -m next >/dev/null
+new_tip=$(cat .mygit/refs/heads/master)
+mv ".mygit/objects/$blob" saved-blob
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_fail "incomplete push returns failure" "$rc"
+check "incomplete push preserves destination tip" "$old_tip" "$(cat ../receiver/.mygit/refs/heads/master)"
+check "incomplete push preserves destination file" "first snapshot" "$(cat ../receiver/notes)"
+check_missing "incomplete push does not publish an incomplete record" "../receiver/.mygit/commits/$new_tip"
+printf 'damaged bytes' > ".mygit/objects/$blob"
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_fail "push rejects a blob with a checksum mismatch" "$rc"
+mv saved-blob ".mygit/objects/$blob"
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_ok "push retries successfully after repairing source" "$rc"
+check "successful retry materializes repaired object" "next snapshot" "$(cat ../receiver/notes)"
+cd ../.. || exit 1
+
 echo
 echo "passed: $pass, failed: $fail"
 [[ $fail -eq 0 ]]
