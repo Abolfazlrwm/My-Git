@@ -50,7 +50,7 @@ void print_help()
     cout << "post-commit around 'mygit commit'; colors only when stdout is a terminal.\n";
 }
 
-int main(int argc, char *argv[])
+int main(int argc, char *argv[]) try
 {
     if (argc < 2)
     {
@@ -439,4 +439,9 @@ int main(int argc, char *argv[])
     }
 
     return ok ? 0 : 1;
+}
+catch (const std::exception& error)
+{
+    cerr << "fatal: " << error.what() << endl;
+    return 1;
 }
