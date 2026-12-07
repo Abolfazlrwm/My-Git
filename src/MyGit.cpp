@@ -83,7 +83,7 @@ bool MyGit::init()
     create_dir(hooks_dir);
     // HEAD points at a branch name, not a commit id, so commits land on
     // refs/heads/<branch> and switching branches never rewrites history
-    write_file(head_file, "ref: refs/heads/master");
+    storage::replace(head_file, "ref: refs/heads/master");
     cout << "Initialized empty MyGit repository in .mygit/" << endl;
     return true;
 }
@@ -198,6 +198,8 @@ bool MyGit::add(const string &filename)
         cerr << "Error: File '" << filename << "' not found." << endl;
         return false;
     }
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(filename)))
+        throw runtime_error("not a regular file or directory: " + filename);
     if (info.st_mode & S_IFDIR)
     {
         // a directory argument stages every regular file under it. Paths
@@ -227,7 +229,7 @@ bool MyGit::add(const string &filename)
             if (path.rfind("./", 0) == 0 || path.rfind(".\\", 0) == 0)
                 path = path.substr(2);
             std::replace(path.begin(), path.end(), '\\', '/');
-            if (is_ignored(path))
+            if (!it->is_regular_file() || it->is_symlink() || is_ignored(path))
                 continue;
             candidates.insert(path); // sorted, so the output is deterministic
         }
@@ -248,6 +250,9 @@ bool MyGit::add(const string &filename)
         return true;
     }
 
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(filename)))
+        throw runtime_error("not a regular file: " + filename);
+
     if (is_ignored(filename))
     {
         cout << "Skipping '" << filename << "': matched by .mygitignore" << endl;
@@ -257,12 +262,7 @@ bool MyGit::add(const string &filename)
     // the single-file path keeps the exact operation order the tool has
     // always used - reordering load/save around the file read measurably
     // slowed re-adding a large unchanged tree (see docs/BENCHMARKS.md)
-    string content = read_file(filename);
-    if (content.empty() && fstream(filename).fail())
-    {
-        cerr << "Error: File '" << filename << "' not found." << endl;
-        return false;
-    }
+    string content = storage::read(filename);
 
     string file_hash = hash_content(content);
     write_file(objects_dir + "/" + file_hash, content);
@@ -291,7 +291,7 @@ bool MyGit::stage_file(const string &path, map<string, string> &index)
              << "': paths with line breaks cannot be tracked." << endl;
         return false;
     }
-    string content = read_file(path);
+    string content = storage::read(path);
     string file_hash = hash_content(content);
     write_file(objects_dir + "/" + file_hash, content);
     index[path] = file_hash;
@@ -354,13 +354,13 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
 
     const bool concluding = merge_in_progress();
     auto index = load_index();
-    if (index.empty())
+    Commit head = load_commit_object(get_head_commit_hash());
+    if (index.empty() && head.id.empty())
     {
         cout << "Nothing to commit (staging area empty)." << endl;
         return false;
     }
 
-    Commit head = load_commit_object(get_head_commit_hash());
     // a merge commit records the resolution itself, so the usual
     // "index matches HEAD" refusal does not apply mid-merge
     if (!concluding && explicit_second.empty() && !head.id.empty() &&
@@ -416,7 +416,6 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
 
     save_commit_object(c);
     update_head(c.id);
-    save_index(c.files); // staging area now matches HEAD, like git
 
     if (concluding)
     {
@@ -567,12 +566,20 @@ bool MyGit::checkout(const string &target)
     }
 
     Commit c = load_commit_object(resolved);
+    const auto head = load_commit_object(get_head_commit_hash());
+    if (load_index() != head.files || !load_conflicts().empty() || file_exists(cherry_pick_file))
+    {
+        cerr << "error: checkout would discard staged changes or an unresolved operation; "
+             << "commit or finish it first." << endl;
+        return false;
+    }
+    storage::check_destinations(".", head.files, c.files);
     restore_tree(c);
 
     if (kind == "branch")
     {
         // HEAD keeps pointing at the ref; commits will land on the branch
-        write_file(head_file, "ref: refs/heads/" + target);
+        storage::replace(head_file, "ref: refs/heads/" + target);
         cout << "Switched to branch '" << target << "'" << endl;
     }
     else
@@ -580,7 +587,7 @@ bool MyGit::checkout(const string &target)
         // a tag, remote-tracking ref or commit id leaves the branch: HEAD
         // holds the id itself (detached), so the current branch stays
         // where it was
-        write_file(head_file, resolved);
+        storage::replace(head_file, resolved);
         cout << "HEAD is now at " << resolved.substr(0, 7)
              << " (" << c.files.size() << " file"
              << (c.files.size() == 1 ? "" : "s") << " restored)";
@@ -766,15 +773,16 @@ map<string, string> MyGit::load_index()
 
 void MyGit::save_index(const map<string, string> &idx)
 {
-    ofstream f(index_file.c_str());
+    ostringstream f;
     f << index_format_marker << "\n";
     for (auto const &item : idx)
         f << item.second << " " << item.first << "\n";
+    storage::replace(index_file, f.str());
 }
 
 void MyGit::save_commit_object(const Commit &c)
 {
-    ofstream f((commits_dir + "/" + c.id).c_str());
+    ostringstream f;
     f << c.parent_id << "\n";
     // merge commits carry the second parent as an extra leading line; a
     // loader recognizes it by shape, so v1.4 records read unchanged
@@ -787,6 +795,7 @@ void MyGit::save_commit_object(const Commit &c)
     // history's ids computable by this build
     for (auto const &item : c.files)
         f << item.second << " " << item.first << "\n";
+    storage::replace(std::filesystem::path(commits_dir) / c.id, f.str());
 }
 
 // commit ids are 64 lowercase hex chars; the ISO timestamp always
@@ -810,7 +819,8 @@ Commit parse_commit_record(istream &f, const string &hash,
 {
     Commit c;
     c.id = hash;
-    getline(f, c.parent_id);
+    if (!getline(f, c.parent_id) || (!c.parent_id.empty() && !looks_like_commit_id(c.parent_id)))
+        return Commit();
     string next;
     if (getline(f, next) && looks_like_commit_id(next))
     {
@@ -821,10 +831,13 @@ Commit parse_commit_record(istream &f, const string &hash,
     {
         c.timestamp = next;
     }
-    getline(f, c.message);
+    if (c.timestamp.empty() || !getline(f, c.message))
+        return Commit();
     string line;
     while (getline(f, line) && line != "--FILES--")
-        ;
+        c.message += "\n" + line;
+    if (!f)
+        return Commit();
     // pair lines read in either format (see parse_hash_path_line); a
     // line that fits neither shape marks a corrupt record, which reads
     // as a missing commit - the honest failure, never a wrong history
@@ -833,20 +846,26 @@ Commit parse_commit_record(istream &f, const string &hash,
         if (line.empty())
             continue;
         auto entry = parse_hash_path_line(line, object_exists);
-        if (!entry)
+        if (!entry || !c.files.emplace(entry->first, entry->second).second)
             return Commit();
-        c.files[entry->first] = entry->second;
     }
-    return c;
+    return f.bad() ? Commit() : c;
 }
 
 Commit MyGit::load_commit_object(const string &hash)
 {
+    if (hash.empty())
+        return Commit();
+    if (!looks_like_commit_id(hash))
+        throw runtime_error("invalid commit id in repository");
     ifstream f((commits_dir + "/" + hash).c_str());
     if (!f)
-        return Commit();
-    return parse_commit_record(f, hash, [this](const string &candidate)
+        throw runtime_error("missing commit record: " + hash);
+    auto result = parse_commit_record(f, hash, [this](const string &candidate)
                                { return file_exists(objects_dir + "/" + candidate); });
+    if (result.id.empty())
+        throw runtime_error("invalid commit record: " + hash);
+    return result;
 }
 
 // HEAD is symbolic ("ref: refs/heads/<name>") in repos created since 1.3.
@@ -876,9 +895,9 @@ void MyGit::update_head(const string &hash)
 {
     string branch = current_branch();
     if (!branch.empty())
-        write_file(refs_dir + "/" + branch, hash);
+        storage::replace(refs_dir + "/" + branch, hash);
     else
-        write_file(head_file, hash);
+        storage::replace(head_file, hash);
 }
 
 bool MyGit::merge_in_progress()
@@ -1458,7 +1477,10 @@ bool MyGit::restore(const string &filename)
         return false;
     }
 
-    write_file(filename, read_file(objects_dir + "/" + it->second));
+    const string bytes = storage::read(std::filesystem::path(objects_dir) / it->second);
+    if (hash_content(bytes) != it->second)
+        throw runtime_error("object checksum mismatch: " + it->second);
+    write_file(filename, bytes);
     cout << "Restored '" << filename << "' from HEAD" << endl;
     return true;
 }

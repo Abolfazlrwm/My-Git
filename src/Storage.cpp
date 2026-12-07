@@ -36,6 +36,30 @@ void write(const fs::path& path, const std::string& bytes)
         throw std::runtime_error("write failed: " + path.string());
 }
 
+void check_destinations(const fs::path& root, const std::map<std::string, std::string>& current,
+                        const std::map<std::string, std::string>& incoming)
+{
+    for (const auto& item : incoming)
+    {
+        const fs::path relative(item.first);
+        if (relative.empty() || relative.has_root_path())
+            throw std::runtime_error("expected a repository-relative file name");
+        auto path = root;
+        for (const auto& component : relative.parent_path())
+        {
+            if (component == "..")
+                throw std::runtime_error("expected a repository-relative file name");
+            path /= component;
+            const auto status = fs::symlink_status(path);
+            if (fs::exists(status) && !fs::is_directory(status))
+                throw std::runtime_error("directory obstructed: " + path.string());
+        }
+        const auto status = fs::symlink_status(root / relative);
+        if (fs::exists(status) && (!current.count(item.first) || !fs::is_regular_file(status)))
+            throw std::runtime_error("refusing to overwrite existing path: " + item.first);
+    }
+}
+
 void replace(const fs::path& path, const std::string& bytes)
 {
     fs::path lock = path;

@@ -405,6 +405,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
                  << endl;
             return false;
         }
+        storage::check_destinations(path, their_index, new_tip.files);
         // every tracked path the push touches must be unedited on disk,
         // or the sync would discard someone's uncommitted work
         set<string> touched;
@@ -415,7 +416,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
         for (const string &p : touched)
         {
             if (!their_index.count(p))
-                continue; // untracked on the remote: none of our business
+                continue; // untracked collisions were checked above
             const string disk = read_file(path + "/" + p);
             if (!file_exists(path + "/" + p) ||
                 hash_content(disk) != their_index.at(p))
