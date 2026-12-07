@@ -35,36 +35,6 @@ string trim_ref(string s)
     return s;
 }
 
-// another repository's index. Same two formats as ours (see
-// MyGit.cpp): a "mygit-index 2" marker line opens the hash-first format
-// whose paths may hold spaces; files without the marker are the old
-// path-first layout and read with the last-token-is-hash rule
-map<string, string> load_index_at(const string &repo_root)
-{
-    map<string, string> idx;
-    ifstream f((repo_root + "/.mygit/index").c_str());
-    vector<string> lines;
-    string line;
-    while (getline(f, line))
-        lines.push_back(line);
-
-    size_t start = 0;
-    bool v2 = !lines.empty() && lines[0] == index_format_marker;
-    if (v2)
-        start = 1;
-    for (size_t i = start; i < lines.size(); ++i)
-    {
-        const string &row = lines[i];
-        if (row.empty())
-            continue;
-        auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
-        if (!entry)
-            continue; // another store's stray line: skip, not ours to fix
-        idx[entry->first] = entry->second;
-    }
-    return idx;
-}
-
 } // namespace
 
 // the <TAB> separator keeps paths with spaces readable (the index cannot
@@ -393,7 +363,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
     const Commit new_tip = load_commit_object(tip);
     if (checked_out)
     {
-        their_index = load_index_at(path);
+        their_index = read_index_at(fs::path(path) / index_file);
         const map<string, string> their_tree =
             theirs.empty() ? map<string, string>() : load_commit_at(path, theirs).files;
         if (their_index != their_tree)

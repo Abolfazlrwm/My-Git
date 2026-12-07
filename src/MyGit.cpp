@@ -30,6 +30,29 @@
 
 using namespace std;
 
+namespace
+{
+bool trackable(const string& name)
+{
+    const std::filesystem::path path(name);
+    if (name.empty() || path.has_root_path() || name.find('\0') != string::npos)
+        return false;
+    for (const auto& component : path)
+    {
+        string part = component.string();
+        if (part == "..")
+            return false;
+        // These directories hold control data, never tracked user files.
+        for (auto& c : part)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        if (part == ".mygit" || part == ".git")
+            return false;
+    }
+    return true;
+}
+}
+
 MyGit::MyGit() {}
 
 bool MyGit::directory_exists(const string &path)
@@ -127,43 +150,32 @@ bool MyGit::clone_repo(const string &src, const string &dst)
 
     cout << "Cloning into '" << dst_path.string() << "'..." << endl;
 
-    fs::create_directories(dst_path, ec);
-    fs::copy(src_path / root_dir, dst_path / root_dir,
-             fs::copy_options::recursive, ec);
-    if (ec)
+    const auto store = fs::weakly_canonical(src_path / root_dir);
+    const auto relative = fs::weakly_canonical(dst_path).lexically_relative(store);
+    if (!relative.empty() && *relative.begin() != "..")
+        throw runtime_error("clone destination must be outside the source store");
+    fs::create_directories(dst_path / root_dir);
+    // Copy history by allowlist. Unknown local settings, locks, hooks and
+    // pending operations never arrive in the new checkout, even briefly.
+    for (const auto& dir : {objects_dir, commits_dir, refs_dir, remote_refs_dir, tags_dir})
     {
-        cerr << "fatal: copying " << root_dir << " failed: " << ec.message()
-             << endl;
-        return false;
+        const auto source = src_path / dir;
+        const auto dest = dst_path / dir;
+        fs::create_directories(dest);
+        if (fs::is_directory(fs::symlink_status(source)))
+            fs::copy(source, dest, fs::copy_options::recursive | fs::copy_options::skip_symlinks);
+        else if (fs::exists(fs::symlink_status(source)))
+            throw runtime_error("invalid store directory: " + source.string());
     }
-
-    // from here on, relative paths must land inside the clone
-    fs::current_path(dst_path, ec);
-    if (ec)
-    {
-        cerr << "fatal: cannot enter '" << dst_path.string()
-             << "': " << ec.message() << endl;
-        return false;
-    }
-
-    // runtime state is not history: merge-in-progress files, the stash
-    // stack and the index belong to the source checkout; hooks are
-    // per-repo config that git does not carry across either
-    error_code ignore;
-    fs::remove(merge_head_file, ignore);
-    fs::remove(conflicts_file, ignore);
-    fs::remove(cherry_pick_file, ignore);
-    fs::remove(stash_file, ignore);
-    fs::remove(index_file, ignore);
-    fs::remove(remotes_file, ignore);
-    for (const auto &entry : fs::directory_iterator(hooks_dir, ignore))
-        fs::remove(entry.path(), ignore);
-
-    // materialize the working tree so the clone is immediately usable
+    if (!fs::is_regular_file(fs::symlink_status(src_path / head_file)))
+        throw runtime_error("missing or invalid HEAD");
+    fs::copy_file(src_path / head_file, dst_path / head_file);
+    fs::create_directory(dst_path / hooks_dir);
+    fs::current_path(dst_path);
     Commit head = load_commit_object(get_head_commit_hash());
-    for (auto const &item : head.files)
-        write_file(item.first,
-                   read_file(objects_dir + "/" + item.second));
+    storage::check_destinations(".", {}, head.files);
+    for (const auto& item : head.files)
+        write_file(item.first, storage::read(fs::path(objects_dir) / item.second));
     save_index(head.files);
 
     cout << "done." << endl;
@@ -190,6 +202,9 @@ bool MyGit::add(const string &filename)
              << "': paths with line breaks cannot be tracked." << endl;
         return false;
     }
+
+    if (!trackable(filename))
+        throw runtime_error("expected a path inside the working tree");
 
     // one stat decides both questions: is it there, and is it a directory
     struct stat info;
@@ -219,7 +234,7 @@ bool MyGit::add(const string &filename)
             fs::path p = it->path();
             if (it->is_directory(ec))
             {
-                if (p.filename() == root_dir)
+                if (!trackable(p.string()))
                     it.disable_recursion_pending(); // the store, never staged
                 continue;
             }
@@ -229,7 +244,7 @@ bool MyGit::add(const string &filename)
             if (path.rfind("./", 0) == 0 || path.rfind(".\\", 0) == 0)
                 path = path.substr(2);
             std::replace(path.begin(), path.end(), '\\', '/');
-            if (!it->is_regular_file() || it->is_symlink() || is_ignored(path))
+            if (!trackable(path) || !it->is_regular_file() || it->is_symlink() || is_ignored(path))
                 continue;
             candidates.insert(path); // sorted, so the output is deterministic
         }
@@ -408,7 +423,7 @@ bool MyGit::commit_with_parents(const string &message, const string &explicit_se
     // sum up the byte size of every object going into this snapshot
     size_t total_bytes = 0;
     for (auto const &item : c.files)
-        total_bytes += read_file(objects_dir + "/" + item.second).size();
+        total_bytes += storage::read(objects_dir + "/" + item.second).size();
 
     save_commit_object(c);
     update_head(c.id);
@@ -598,16 +613,27 @@ bool MyGit::checkout(const string &target)
 
 void MyGit::restore_tree(const Commit &target)
 {
+    // Do not delete old files before discovering that the target snapshot
+    // cannot be restored. Hash each unique blob once during preflight.
+    set<string> checked;
+    for (const auto& item : target.files)
+    {
+        if (!checked.insert(item.second).second)
+            continue;
+        ifstream blob(std::filesystem::path(objects_dir) / item.second, ios::binary);
+        if (!blob || hashing::sha256_hex(blob) != item.second)
+            throw runtime_error("missing or damaged object: " + item.second);
+    }
     // files tracked now but absent from the target snapshot get removed,
     // otherwise checkout would leave stale leftovers behind
     Commit head = load_commit_object(get_head_commit_hash());
     for (auto const &item : head.files)
         if (!target.files.count(item.first))
-            remove(item.first.c_str());
+            std::filesystem::remove(item.first);
 
     for (auto const &item : target.files)
     {
-        string content = read_file(objects_dir + "/" + item.second);
+        string content = storage::read(objects_dir + "/" + item.second);
         write_file(item.first, content);
     }
     save_index(target.files);
@@ -619,6 +645,8 @@ string MyGit::resolve_commit(const string &prefix)
     if (prefix == "HEAD")
         return get_head_commit_hash();
 
+    if (prefix.empty() || prefix.size() > 64 || prefix.find_first_not_of("0123456789abcdef") != string::npos)
+        return "";
     if (file_exists(commits_dir + "/" + prefix))
         return prefix;
 
@@ -731,40 +759,53 @@ optional<pair<string, string>> parse_hash_path_line(
     return nullopt;
 }
 
-map<string, string> MyGit::load_index()
+namespace
 {
-    map<string, string> idx;
-    ifstream f(index_file.c_str());
-    vector<string> lines;
-    string line;
-    while (getline(f, line))
-        lines.push_back(line);
+// Records written using older Windows text streams contain CRLF. Preserve
+// spaces in path fields; strip only the record terminator.
+bool record_line(istream& input, string& line)
+{
+    if (!getline(input, line))
+        return false;
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+    return true;
+}
+}
 
-    // format 2 (since 1.17) opens with a marker line and keeps the hash
-    // first, so paths hold spaces; older files carry no marker and read
-    // with the last-token-is-hash rule. Any command that writes the
-    // index writes format 2, so the migration happens on the first
-    // staging write - no user step, no one-way door
-    size_t start = 0;
-    bool v2 = !lines.empty() && lines[0] == index_format_marker;
-    if (v2)
-        start = 1;
-
-    for (size_t i = start; i < lines.size(); ++i)
+map<string, string> read_index_at(const std::filesystem::path& path)
+{
+    map<string, string> index;
+    if (!std::filesystem::exists(path))
+        return index; // a freshly initialized repository has no index
+    ifstream input(path);
+    if (!input)
+        throw runtime_error("cannot open index: " + path.string());
+    bool v2 = false;
+    size_t number = 0;
+    string row;
+    while (record_line(input, row))
     {
-        const string &row = lines[i];
-        if (row.empty())
-            continue;
-        auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
-        if (!entry)
+        ++number;
+        if (number == 1 && row == index_format_marker)
         {
-            cerr << "warning: skipping a malformed line " << (i + 1)
-                 << " in " << index_file << endl;
+            v2 = true;
             continue;
         }
-        idx[entry->first] = entry->second;
+        if (row.empty())
+            continue;
+        const auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
+        if (!entry || !trackable(entry->first) || !index.emplace(entry->first, entry->second).second)
+            throw runtime_error("invalid index record at " + path.string() + ":" + to_string(number));
     }
-    return idx;
+    if (input.bad())
+        throw runtime_error("cannot read index: " + path.string());
+    return index;
+}
+
+map<string, string> MyGit::load_index()
+{
+    return read_index_at(index_file);
 }
 
 void MyGit::save_index(const map<string, string> &idx)
@@ -815,34 +856,34 @@ Commit parse_commit_record(istream &f, const string &hash,
 {
     Commit c;
     c.id = hash;
-    if (!getline(f, c.parent_id) || (!c.parent_id.empty() && !looks_like_commit_id(c.parent_id)))
+    if (!record_line(f, c.parent_id) || (!c.parent_id.empty() && !looks_like_commit_id(c.parent_id)))
         return Commit();
     string next;
-    if (getline(f, next) && looks_like_commit_id(next))
+    if (record_line(f, next) && looks_like_commit_id(next))
     {
         c.second_parent_id = next;
-        getline(f, c.timestamp);
+        record_line(f, c.timestamp);
     }
     else
     {
         c.timestamp = next;
     }
-    if (c.timestamp.empty() || !getline(f, c.message))
+    if (c.timestamp.empty() || !record_line(f, c.message))
         return Commit();
     string line;
-    while (getline(f, line) && line != "--FILES--")
+    while (record_line(f, line) && line != "--FILES--")
         c.message += "\n" + line;
     if (!f)
         return Commit();
     // pair lines read in either format (see parse_hash_path_line); a
     // line that fits neither shape marks a corrupt record, which reads
     // as a missing commit - the honest failure, never a wrong history
-    while (getline(f, line))
+    while (record_line(f, line))
     {
         if (line.empty())
             continue;
         auto entry = parse_hash_path_line(line, object_exists);
-        if (!entry || !c.files.emplace(entry->first, entry->second).second)
+        if (!entry || !trackable(entry->first) || !c.files.emplace(entry->first, entry->second).second)
             return Commit();
     }
     return f.bad() ? Commit() : c;
@@ -878,6 +919,8 @@ string MyGit::get_head_commit_hash()
     if (raw.rfind(marker, 0) == 0)
     {
         string ref = raw.substr(marker.size());
+        if (!valid_ref_name(ref))
+            throw runtime_error("invalid branch name in HEAD");
         string value = read_file(refs_dir + "/" + ref);
         value.erase(remove(value.begin(), value.end(), '\n'), value.end());
         value.erase(remove(value.begin(), value.end(), '\r'), value.end());
@@ -1178,7 +1221,7 @@ bool MyGit::diff(bool staged, const string &ref_a, const string &ref_b)
     {
         Commit c = load_commit_object(hash);
         for (auto const &item : c.files)
-            out[item.first] = read_file(objects_dir + "/" + item.second);
+            out[item.first] = storage::read(objects_dir + "/" + item.second);
     };
 
     auto index = load_index();
@@ -1204,7 +1247,7 @@ bool MyGit::diff(bool staged, const string &ref_a, const string &ref_b)
         if (staged)
         {
             for (auto const &item : index)
-                target[item.first] = read_file(objects_dir + "/" + item.second);
+                target[item.first] = storage::read(objects_dir + "/" + item.second);
             header = "diff between '" + ref_a + "' (" + hash_a.substr(0, 7)
                      + ") and the index";
         }
@@ -1230,15 +1273,15 @@ bool MyGit::diff(bool staged, const string &ref_a, const string &ref_b)
         if (staged)
         {
             for (auto const &item : head.files)
-                base[item.first] = read_file(objects_dir + "/" + item.second);
+                base[item.first] = storage::read(objects_dir + "/" + item.second);
             for (auto const &item : index)
-                target[item.first] = read_file(objects_dir + "/" + item.second);
+                target[item.first] = storage::read(objects_dir + "/" + item.second);
         }
         else
         {
             for (auto const &item : index)
             {
-                base[item.first] = read_file(objects_dir + "/" + item.second);
+                base[item.first] = storage::read(objects_dir + "/" + item.second);
                 if (file_exists(item.first))
                     target[item.first] = read_file(item.first);
                 // absent from target means deleted on disk
@@ -1326,7 +1369,7 @@ bool MyGit::show(const string &hash)
     cout << "Files:" << endl;
     for (auto const &item : c.files)
         cout << "  " << left << setw(28) << item.first
-             << read_file(objects_dir + "/" + item.second).size() << " bytes" << endl;
+             << storage::read(objects_dir + "/" + item.second).size() << " bytes" << endl;
     return true;
 }
 
@@ -1344,6 +1387,9 @@ bool MyGit::cat_file(const string &hash)
 
     namespace fs = std::filesystem;
     error_code ec;
+
+    if (hash.empty() || hash.size() > 64 || hash.find_first_not_of("0123456789abcdef") != string::npos)
+        throw runtime_error("expected a hexadecimal object id or prefix");
 
     // exact name first, then a unique prefix among objects and commits
     auto exact = [this, &hash](const string &dir) {

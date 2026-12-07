@@ -2546,6 +2546,38 @@ mv changed ".mygit/commits/$parent"
 expect_fail "verification detects a changed commit message" "$rc"
 cd .. || exit 1
 
+# A clone copies history, not private preferences. Malformed metadata must
+# never be partially parsed and rewritten during a subsequent add.
+mkdir store-formats && cd store-formats || exit 1
+"$MYGIT" init >/dev/null
+printf 'contents' > 'file with spaces'
+"$MYGIT" add 'file with spaces' >/dev/null
+"$MYGIT" commit -m base >/dev/null
+# Older Windows builds wrote text-mode metadata; it must remain readable
+# when a store is copied to a machine with LF-native streams.
+tip=$(cat .mygit/refs/heads/master)
+for record in .mygit/index ".mygit/commits/$tip"; do
+    awk '{sub(/\r$/, ""); printf "%s\r\n", $0}' "$record" > crlf
+    mv crlf "$record"
+done
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_ok "CRLF commit records retain the same verified identity" "$rc"
+out=$("$MYGIT" status 2>&1); rc=$?
+expect_ok "CRLF index is readable" "$rc"
+check "CRLF index matches its commit" "working tree clean" "$out"
+printf 'local only' > .mygit/preferences
+"$MYGIT" clone . copy >/dev/null; rc=$?
+expect_ok "allowlisted clone succeeds" "$rc"
+check_missing "clone does not import local preferences" copy/.mygit/preferences
+check "clone materializes committed bytes" "contents" "$(cat 'copy/file with spaces')"
+printf 'mygit-index 2\ntruncated row\n' > .mygit/index
+cp .mygit/index before-index
+"$MYGIT" add 'file with spaces' >/dev/null 2>&1; rc=$?
+expect_fail "staging refuses a malformed existing index" "$rc"
+cmp before-index .mygit/index; rc=$?
+expect_ok "malformed index is preserved for recovery" "$rc"
+cd .. || exit 1
+
 echo
 echo "passed: $pass, failed: $fail"
 [[ $fail -eq 0 ]]
