@@ -288,6 +288,9 @@ check "dirty checkout refused" "unstaged changes" "$out"
 out=$("$MYGIT" restore hello.txt 2>&1); check "restore brings back HEAD" "Restored" "$out"
 out=$(cat hello.txt); check "restore content matches" "hello mygit" "$out"
 
+"$MYGIT" checkout HEAD >/dev/null 2>&1; rc=$?
+expect_fail "checkout cannot discard the staged deletion of doomed.txt" "$rc"
+"$MYGIT" commit -m "finish staged deletion" >/dev/null
 first_hash=$("$MYGIT" log --oneline | tail -1 | awk '{print $2}')
 "$MYGIT" checkout "$first_hash" >/dev/null
 out=$(cat notes.txt); check "checkout restores old content" "v1 line" "$out"
@@ -2444,6 +2447,135 @@ out=$("$MYGIT" log -n abc 2>&1); rc=$?
 expect_fail "'-n abc' refuses" "$rc"
 check "the -n refusal names the bad count" "needs a positive number" "$out"
 
+cd .. || exit 1
+
+# A local transfer must not advertise a history it could not finish copying.
+mkdir -p transfer-failure/sender transfer-failure/receiver
+cd transfer-failure/receiver || exit 1
+"$MYGIT" init >/dev/null
+cd ../sender || exit 1
+"$MYGIT" init >/dev/null
+printf 'first snapshot\n' > notes
+"$MYGIT" add notes >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" remote add backup ../receiver
+"$MYGIT" push backup >/dev/null
+old_tip=$(cat .mygit/refs/heads/master)
+printf 'next snapshot\n' > notes
+blob=$(sha256_stdin < notes)
+"$MYGIT" add notes >/dev/null
+"$MYGIT" commit -m next >/dev/null
+new_tip=$(cat .mygit/refs/heads/master)
+mv ".mygit/objects/$blob" saved-blob
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_fail "incomplete push returns failure" "$rc"
+check "incomplete push preserves destination tip" "$old_tip" "$(cat ../receiver/.mygit/refs/heads/master)"
+check "incomplete push preserves destination file" "first snapshot" "$(cat ../receiver/notes)"
+check_missing "incomplete push does not publish an incomplete record" "../receiver/.mygit/commits/$new_tip"
+printf 'damaged bytes' > ".mygit/objects/$blob"
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_fail "push rejects a blob with a checksum mismatch" "$rc"
+mv saved-blob ".mygit/objects/$blob"
+"$MYGIT" push backup >/dev/null 2>&1; rc=$?
+expect_ok "push retries successfully after repairing source" "$rc"
+check "successful retry materializes repaired object" "next snapshot" "$(cat ../receiver/notes)"
+cd ../.. || exit 1
+
+# Final-file deletion is a real snapshot, and checkout must not overwrite
+# the untracked work someone creates at the same path later.
+mkdir checkout-protection && cd checkout-protection || exit 1
+"$MYGIT" init >/dev/null
+printf 'tracked\n' > note
+"$MYGIT" add note >/dev/null
+"$MYGIT" commit -m base >/dev/null
+"$MYGIT" branch saved >/dev/null
+"$MYGIT" rm note >/dev/null
+"$MYGIT" commit -m empty >/dev/null; rc=$?
+expect_ok "commit can record deletion of the last tracked file" "$rc"
+printf 'untracked draft\n' > note
+"$MYGIT" checkout saved >/dev/null 2>&1; rc=$?
+expect_fail "checkout refuses a conflicting untracked file" "$rc"
+check "untracked bytes survive checkout refusal" "untracked draft" "$(cat note)"
+check "checkout refusal leaves HEAD attached" "refs/heads/master" "$(cat .mygit/HEAD)"
+rm note
+"$MYGIT" checkout saved >/dev/null; rc=$?
+expect_ok "checkout succeeds after moving the obstruction" "$rc"
+blob=$(sha256_stdin < note)
+printf 'in-progress edit\n' > note
+mv ".mygit/objects/$blob" saved-blob
+"$MYGIT" restore note >/dev/null 2>&1; rc=$?
+expect_fail "restore refuses a missing object" "$rc"
+check "missing-object refusal preserves the working copy" "in-progress edit" "$(cat note)"
+cd .. || exit 1
+
+# Exercise both SHA entry points across padding, block and stream boundaries.
+mkdir verification && cd verification || exit 1
+"$MYGIT" init >/dev/null
+out=$("$MYGIT" verify-store 2>&1); rc=$?
+expect_ok "empty store verifies" "$rc"
+check "empty inventory reported" "Verified 0 object(s) and 0 commit(s)" "$out"
+for size in 0 1 55 56 63 64 65 119 120 8191 8192 8193; do
+    dd if=/dev/zero of="blob-$size" bs=1 count="$size" 2>/dev/null
+    expected=$(sha256_stdin < "blob-$size")
+    "$MYGIT" add "blob-$size" >/dev/null
+    check_file "hash matches external SHA-256 at length $size" ".mygit/objects/$expected"
+done
+"$MYGIT" commit -m base >/dev/null
+parent=$(cat .mygit/refs/heads/master)
+printf 'second snapshot' > text
+"$MYGIT" add text >/dev/null
+"$MYGIT" commit -m next >/dev/null
+out=$("$MYGIT" verify-store 2>&1); rc=$?
+expect_ok "complete history and streamed hashes verify" "$rc"
+check "reports the complete inventory" "Verified 13 object(s) and 2 commit(s)" "$out"
+blob=$(sha256_stdin < text)
+mv ".mygit/objects/$blob" original
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a missing referenced blob" "$rc"
+printf 'different bytes' > ".mygit/objects/$blob"
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects changed object bytes" "$rc"
+mv original ".mygit/objects/$blob"
+mv ".mygit/commits/$parent" original
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a missing parent" "$rc"
+mv original ".mygit/commits/$parent"
+sed 's/^base$/edited/' ".mygit/commits/$parent" > changed
+mv changed ".mygit/commits/$parent"
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_fail "verification detects a changed commit message" "$rc"
+cd .. || exit 1
+
+# A clone copies history, not private preferences. Malformed metadata must
+# never be partially parsed and rewritten during a subsequent add.
+mkdir store-formats && cd store-formats || exit 1
+"$MYGIT" init >/dev/null
+printf 'contents' > 'file with spaces'
+"$MYGIT" add 'file with spaces' >/dev/null
+"$MYGIT" commit -m base >/dev/null
+# Older Windows builds wrote text-mode metadata; it must remain readable
+# when a store is copied to a machine with LF-native streams.
+tip=$(cat .mygit/refs/heads/master)
+for record in .mygit/index ".mygit/commits/$tip"; do
+    awk '{sub(/\r$/, ""); printf "%s\r\n", $0}' "$record" > crlf
+    mv crlf "$record"
+done
+"$MYGIT" verify-store >/dev/null 2>&1; rc=$?
+expect_ok "CRLF commit records retain the same verified identity" "$rc"
+out=$("$MYGIT" status 2>&1); rc=$?
+expect_ok "CRLF index is readable" "$rc"
+check "CRLF index matches its commit" "working tree clean" "$out"
+printf 'local only' > .mygit/preferences
+"$MYGIT" clone . copy >/dev/null; rc=$?
+expect_ok "allowlisted clone succeeds" "$rc"
+check_missing "clone does not import local preferences" copy/.mygit/preferences
+check "clone materializes committed bytes" "contents" "$(cat 'copy/file with spaces')"
+printf 'mygit-index 2\ntruncated row\n' > .mygit/index
+cp .mygit/index before-index
+"$MYGIT" add 'file with spaces' >/dev/null 2>&1; rc=$?
+expect_fail "staging refuses a malformed existing index" "$rc"
+cmp before-index .mygit/index; rc=$?
+expect_ok "malformed index is preserved for recovery" "$rc"
 cd .. || exit 1
 
 echo
