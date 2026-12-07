@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <functional>
+#include <filesystem>
 #include <optional>
 
 // a commit is one snapshot: its id, parent chain, message, timestamp
@@ -44,6 +45,8 @@ Commit parse_commit_record(std::istream &f, const std::string &hash,
 // that does not open with this marker is the pre-1.17 path-first format
 // and reads with the last-token-is-hash rule
 inline const std::string index_format_marker = "mygit-index 2";
+
+std::map<std::string, std::string> read_index_at(const std::filesystem::path &path);
 
 class MyGit
 {

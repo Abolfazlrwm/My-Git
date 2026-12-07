@@ -55,12 +55,12 @@ string MyGit::ref_path(const string &name)
 
 bool MyGit::branch_exists(const string &name)
 {
-    return file_exists(ref_path(name));
+    return valid_ref_name(name) && file_exists(ref_path(name));
 }
 
 bool MyGit::tag_exists(const string &name)
 {
-    return file_exists(tags_dir + "/" + name);
+    return valid_ref_name(name) && file_exists(tags_dir + "/" + name);
 }
 
 // content of HEAD between "ref: refs/heads/" and the end; empty = detached
@@ -108,7 +108,7 @@ string MyGit::resolve_target(const string &name, string &kind)
         const string remote = name.substr(0, pos);
         const string branch = name.substr(pos + 1);
         const string path = remote_refs_dir + "/" + remote + "/" + branch;
-        if (!remote.empty() && !branch.empty() && file_exists(path))
+        if (valid_ref_name(remote) && valid_ref_name(branch) && file_exists(path))
         {
             kind = "remote";
             // ref files carry a trailing newline; every comparison wants
