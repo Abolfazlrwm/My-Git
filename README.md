@@ -32,6 +32,12 @@ filesystem paths; network transport and packfiles are not implemented. The
 core is written from scratch in C++17, including SHA-256, line diffing and
 three-way merge logic.
 
+**Why a three-way merge can stop:** start from the same second line, `2`.
+One branch replaces it with `MASTER`, the other with `RIVAL`. Neither kept
+the base, so the merge leaves conflict markers and reports an unmerged path.
+Committing before resolution is refused. [See the exact fixture](scripts/test.sh#L379-L405)
+or [review the rename and merge limits](#known-limitations).
+
 ## Contents
 
 - [Build](#build)
