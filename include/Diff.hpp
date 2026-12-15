@@ -30,7 +30,8 @@ namespace diffing
                             std::size_t context = 3);
 
     // the '@@ -a,b +c,d @@' header of a hunk, with git's convention that a
-    // count of one is left out ('@@ -3 +3,2 @@') and an empty side shows 0
+    // count of one is left out ('@@ -3 +3,2 @@') and an empty side points
+    // at the preceding line ('@@ -2,0 +3 @@' inserts after the second line)
     std::string hunk_header(const Hunk &hunk);
 
     // Line-based diff in a git-ish style: hunks with '@@' headers joined

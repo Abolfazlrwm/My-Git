@@ -101,6 +101,9 @@ namespace diffing
             return {};
 
         const size_t nops = ops.size();
+        // More context than operations cannot add lines. Bound it before
+        // computing the hunk edges so a wide request cannot wrap size_t.
+        context = std::min(context, nops);
 
         // per-op line numbers: '+' consumes only new-file lines, '-' only
         // old-file ones, context consumes both; the counters record where
@@ -188,13 +191,13 @@ namespace diffing
                     have_new = true;
                 }
             }
-            // a side with no lines in this hunk anchors at 0 the way git
-            // prints it: '@@ -0,0 +1,3 @@' inserts into an empty file,
-            // '@@ -1,3 +0,0 @@' empties one
+            // A zero-count range anchors immediately before the edit. The
+            // untouched side's counter already holds that line number, which
+            // is zero only when the edit starts at the beginning of a file.
             if (!have_old)
-                h.old_start = 0;
+                h.old_start = old_no[begin];
             if (!have_new)
-                h.new_start = 0;
+                h.new_start = new_no[begin];
             result.push_back(h);
 
             e = end; // the next hunk starts after this one's trailing context

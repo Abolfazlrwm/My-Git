@@ -17,7 +17,11 @@ $(BUILD)/%.o: src/%.cpp $(HDRS) | $(BUILD)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-test: $(BIN)
+$(BUILD)/diff_hunks: tests/diff_hunks.cpp $(BUILD)/Diff.o include/Diff.hpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -I include $< $(BUILD)/Diff.o $(LDFLAGS) -o $@
+
+test: $(BIN) $(BUILD)/diff_hunks
+	./$(BUILD)/diff_hunks
 	bash scripts/test.sh ./$(BIN)
 
 clean:
