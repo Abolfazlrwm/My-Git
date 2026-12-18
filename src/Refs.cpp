@@ -2,6 +2,7 @@
 // (symbolic HEAD, ancestry walks) reads differently from the object-store
 // code in MyGit.cpp.
 #include "MyGit.hpp"
+#include "Storage.hpp"
 #include "Merge.hpp"
 #include "Renames.hpp"
 #include "Term.hpp"
@@ -54,12 +55,12 @@ string MyGit::ref_path(const string &name)
 
 bool MyGit::branch_exists(const string &name)
 {
-    return file_exists(ref_path(name));
+    return valid_ref_name(name) && file_exists(ref_path(name));
 }
 
 bool MyGit::tag_exists(const string &name)
 {
-    return file_exists(tags_dir + "/" + name);
+    return valid_ref_name(name) && file_exists(tags_dir + "/" + name);
 }
 
 // content of HEAD between "ref: refs/heads/" and the end; empty = detached
@@ -107,7 +108,7 @@ string MyGit::resolve_target(const string &name, string &kind)
         const string remote = name.substr(0, pos);
         const string branch = name.substr(pos + 1);
         const string path = remote_refs_dir + "/" + remote + "/" + branch;
-        if (!remote.empty() && !branch.empty() && file_exists(path))
+        if (valid_ref_name(remote) && valid_ref_name(branch) && file_exists(path))
         {
             kind = "remote";
             // ref files carry a trailing newline; every comparison wants
@@ -152,7 +153,7 @@ bool MyGit::create_branch(const string &name)
              << "': no commits yet." << endl;
         return false;
     }
-    write_file(ref_path(name), head);
+    storage::replace(ref_path(name), head);
     cout << "Created branch '" << name << "'" << endl;
     return true;
 }
@@ -377,12 +378,20 @@ bool MyGit::merge_commit(const string &target, const string &label,
              << "commit or 'mygit restore' them first" << endl;
         return false;
     }
+    const Commit ours_c = load_commit_object(head);
+    const Commit theirs_c = load_commit_object(target);
+    if (load_index() != ours_c.files || !load_conflicts().empty() || file_exists(cherry_pick_file))
+    {
+        cerr << "error: merge would discard staged changes or an unresolved operation; "
+             << "commit or finish it first." << endl;
+        return false;
+    }
+    storage::check_destinations(".", ours_c.files, theirs_c.files);
     if (is_ancestor(head, target))
     {
         // moving to the tip of <label> is a pure ff: the tree rewrite is
         // the same code path checkout uses, then the ref moves
-        Commit tip = load_commit_object(target);
-        restore_tree(tip);
+        restore_tree(theirs_c);
         update_head(target);
         cout << "Fast-forward" << endl;
         cout << "  " << head.substr(0, 7) << " -> " << term::yellow()
@@ -400,8 +409,6 @@ bool MyGit::merge_commit(const string &target, const string &label,
     }
 
     const Commit base_c = load_commit_object(base);
-    const Commit ours_c = load_commit_object(head);
-    const Commit theirs_c = load_commit_object(target);
 
     // every path any of the three snapshots mentions
     set<string> paths;
@@ -814,7 +821,7 @@ bool MyGit::create_tag(const string &name, const string &hash)
              << "' not found." << endl;
         return false;
     }
-    write_file(tags_dir + "/" + name, resolved);
+    storage::replace(tags_dir + "/" + name, resolved);
     cout << "Created tag '" << name << "' at " << resolved.substr(0, 7) << endl;
     return true;
 }
@@ -863,10 +870,10 @@ bool MyGit::checkout_new_branch(const string &name)
 
     string head = get_head_commit_hash();
     if (!head.empty())
-        write_file(ref_path(name), head);
+        storage::replace(ref_path(name), head);
     // an unborn HEAD just re-points the symbolic ref; the first commit
     // lands on the new branch, same as git
-    write_file(head_file, "ref: refs/heads/" + name);
+    storage::replace(head_file, "ref: refs/heads/" + name);
     cout << "Switched to a new branch '" << name << "'" << endl;
     return true;
 }

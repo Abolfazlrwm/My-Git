@@ -7,6 +7,9 @@
 // three-way merge. The table lives in .mygit/remotes as name<TAB>path
 // lines, written and read only here.
 #include "MyGit.hpp"
+#include "Storage.hpp"
+#include <sstream>
+#include <stdexcept>
 #include "Term.hpp"
 
 #include <iostream>
@@ -30,36 +33,6 @@ string trim_ref(string s)
     while (!s.empty() && (s.back() == '\n' || s.back() == ' '))
         s.pop_back();
     return s;
-}
-
-// another repository's index. Same two formats as ours (see
-// MyGit.cpp): a "mygit-index 2" marker line opens the hash-first format
-// whose paths may hold spaces; files without the marker are the old
-// path-first layout and read with the last-token-is-hash rule
-map<string, string> load_index_at(const string &repo_root)
-{
-    map<string, string> idx;
-    ifstream f((repo_root + "/.mygit/index").c_str());
-    vector<string> lines;
-    string line;
-    while (getline(f, line))
-        lines.push_back(line);
-
-    size_t start = 0;
-    bool v2 = !lines.empty() && lines[0] == index_format_marker;
-    if (v2)
-        start = 1;
-    for (size_t i = start; i < lines.size(); ++i)
-    {
-        const string &row = lines[i];
-        if (row.empty())
-            continue;
-        auto entry = v2 ? parse_hash_first(row) : parse_hash_last(row);
-        if (!entry)
-            continue; // another store's stray line: skip, not ours to fix
-        idx[entry->first] = entry->second;
-    }
-    return idx;
 }
 
 } // namespace
@@ -213,35 +186,42 @@ bool MyGit::remote_remove(const string &name)
 
 // ---- the transport ------------------------------------------------------
 
-// walk a history from tip, newest first, stopping wherever the other
-// store already holds the commit: pushing re-sends only what the remote
-// lacks, fetching only copies what this store lacks. Merge commits walk
-// both parent lines; the visited set keeps diamonds from duplicating
+// Publish parents before children. After an interruption a commit already
+// present at the destination is a safe stopping point for the next attempt.
 vector<string> MyGit::missing_history(
     const string &tip,
     const function<bool(const string &)> &have,
     const function<Commit(const string &)> &load)
 {
-    vector<string> out;
-    set<string> seen;
-    vector<string> queue{tip};
-    for (size_t i = 0; i < queue.size() && seen.size() < 100000; ++i)
+    vector<string> order;
+    set<string> active, done;
+    vector<pair<string, bool>> pending{{tip, false}};
+    while (!pending.empty())
     {
-        const string &id = queue[i];
-        if (!seen.insert(id).second)
+        const auto [id, leaving] = pending.back();
+        pending.pop_back();
+        if (leaving)
+        {
+            active.erase(id);
+            done.insert(id);
+            order.push_back(id);
             continue;
-        if (have(id) && id != tip)
-            continue; // the other side has it, so its ancestors too
-        out.push_back(id);
+        }
+        if (!looks_like_commit_id(id))
+            throw runtime_error("invalid commit id in transfer history");
+        if (done.count(id) || (id != tip && have(id)))
+            continue;
+        if (!active.insert(id).second)
+            throw runtime_error("cycle in transfer history at " + id);
         const Commit c = load(id);
         if (c.id.empty())
-            continue;
-        if (!c.parent_id.empty())
-            queue.push_back(c.parent_id);
-        if (!c.second_parent_id.empty())
-            queue.push_back(c.second_parent_id);
+            throw runtime_error("missing or invalid commit record: " + id);
+        pending.emplace_back(id, true);
+        for (const auto& parent : {c.parent_id, c.second_parent_id})
+            if (!parent.empty())
+                pending.emplace_back(parent, false);
     }
-    return out;
+    return order;
 }
 
 // read a commit record out of another repository's store
@@ -254,67 +234,30 @@ Commit MyGit::load_commit_at(const string &repo_root, const string &hash)
                                { return file_exists(repo_root + "/" + objects_dir + "/" + candidate); });
 }
 
-// copy one commit record plus every object its tree references from this
-// store into another repository's store
-bool MyGit::copy_commit_to(const string &repo_root, const string &hash)
+// A record is the completion marker: install it only after all blobs are
+// available. No partial blob or record becomes visible at its final name.
+void MyGit::copy_commit(const string &source, const string &destination,
+                        const string &id)
 {
-    const Commit c = load_commit_object(hash);
+    const Commit c = load_commit_at(source, id);
     if (c.id.empty())
-        return false;
-    write_file(repo_root + "/" + commits_dir + "/" + hash,
-               read_file(commits_dir + "/" + hash));
-    for (const auto &item : c.files)
+        throw runtime_error("missing or invalid commit record: " + id);
+    for (const auto& item : c.files)
     {
-        const string dst = repo_root + "/" + objects_dir + "/" + item.second;
-        if (file_exists(dst))
+        const auto relative = fs::path(objects_dir) / item.second;
+        const auto target = fs::path(destination) / relative;
+        if (file_exists(target.string()))
             continue;
-        const string src = objects_dir + "/" + item.second;
-        if (!file_exists(src))
-        {
-            cerr << "fatal: object '" << item.second
-                 << "' is missing from the store; the repository is corrupt."
-                 << endl;
-            return false;
-        }
-        write_file(dst, read_file(src));
+        const string bytes = storage::read(fs::path(source) / relative);
+        if (hash_content(bytes) != item.second)
+            throw runtime_error("object checksum mismatch: " + item.second);
+        storage::replace(target, bytes);
     }
-    return true;
+    const auto record = fs::path(commits_dir) / id;
+    storage::replace(fs::path(destination) / record,
+                     storage::read(fs::path(source) / record));
 }
 
-// the mirror: one commit record plus its objects, remote -> here
-bool MyGit::copy_commit_from(const string &repo_root, const string &hash)
-{
-    const Commit c = load_commit_at(repo_root, hash);
-    if (c.id.empty())
-        return false;
-    const string src = repo_root + "/" + commits_dir + "/" + hash;
-    if (!file_exists(src))
-    {
-        cerr << "fatal: commit record '" << hash
-             << "' is missing from the remote's store." << endl;
-        return false;
-    }
-    write_file(commits_dir + "/" + hash, read_file(src));
-    for (const auto &item : c.files)
-    {
-        const string dst = objects_dir + "/" + item.second;
-        if (file_exists(dst))
-            continue;
-        const string obj = repo_root + "/" + objects_dir + "/" + item.second;
-        if (!file_exists(obj))
-        {
-            cerr << "fatal: object '" << item.second
-                 << "' is missing from the remote's store." << endl;
-            return false;
-        }
-        write_file(dst, read_file(obj));
-    }
-    return true;
-}
-
-// move a branch or tag out. The ref on the remote moves last, after the
-// objects it needs have landed - a push that dies halfway leaves the
-// remote's old tip intact, never a ref pointing at nothing
 bool MyGit::push(const string &remote, const string &name, bool force)
 {
     if (!repo_exists())
@@ -420,7 +363,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
     const Commit new_tip = load_commit_object(tip);
     if (checked_out)
     {
-        their_index = load_index_at(path);
+        their_index = read_index_at(fs::path(path) / index_file);
         const map<string, string> their_tree =
             theirs.empty() ? map<string, string>() : load_commit_at(path, theirs).files;
         if (their_index != their_tree)
@@ -432,6 +375,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
                  << endl;
             return false;
         }
+        storage::check_destinations(path, their_index, new_tip.files);
         // every tracked path the push touches must be unedited on disk,
         // or the sync would discard someone's uncommitted work
         set<string> touched;
@@ -442,7 +386,7 @@ bool MyGit::push(const string &remote, const string &name, bool force)
         for (const string &p : touched)
         {
             if (!their_index.count(p))
-                continue; // untracked on the remote: none of our business
+                continue; // untracked collisions were checked above
             const string disk = read_file(path + "/" + p);
             if (!file_exists(path + "/" + p) ||
                 hash_content(disk) != their_index.at(p))
@@ -457,19 +401,14 @@ bool MyGit::push(const string &remote, const string &name, bool force)
         }
     }
 
-    // copy the missing history, tip first
     auto have = [&](const string &h)
     { return file_exists(path + "/" + commits_dir + "/" + h); };
     auto load = [&](const string &h) { return load_commit_object(h); };
-    int copied = 0;
-    for (const string &h : missing_history(tip, have, load))
-        if (copy_commit_to(path, h))
-            ++copied;
-    if (copied > 0)
-        cout << "Writing objects: " << copied << " new commit(s) + their file objects"
-             << endl;
-
-    write_file(remote_ref, tip);
+    const auto commits = missing_history(tip, have, load);
+    for (const auto& id : commits)
+        copy_commit(".", path, id);
+    cout << "Writing objects: " << commits.size() << " new commit(s) + their file objects"
+         << endl;
 
     if (checked_out)
     {
@@ -480,19 +419,20 @@ bool MyGit::push(const string &remote, const string &name, bool force)
         for (const auto &item : their_index)
             if (!new_tip.files.count(item.first))
             {
-                error_code ec;
-                fs::remove(path + "/" + item.first, ec);
+                fs::remove(path + "/" + item.first);
             }
         for (const auto &item : new_tip.files)
             write_file(path + "/" + item.first,
-                       read_file(path + "/" + objects_dir + "/" + item.second));
+                       storage::read(fs::path(path) / objects_dir / item.second));
         // the remote's index in the format 2 layout, so its own reads see
         // every pushed path - spaces included
-        ofstream f((path + "/" + index_file).c_str());
+        ostringstream f;
         f << index_format_marker << "\n";
         for (const auto &item : new_tip.files)
             f << item.second << " " << item.first << "\n";
+        storage::replace(fs::path(path) / index_file, f.str());
     }
+    storage::replace(remote_ref, tip);
 
     cout << "To " << path << endl;
     if (theirs.empty())
@@ -575,19 +515,9 @@ bool MyGit::fetch(const string &remote)
             const string old = trim_ref(read_file(track));
             if (old == tip)
                 continue; // nothing moved for this branch
-            bool copied_ok = true;
-            for (const string &h : missing_history(tip, have, load))
-                if (!copy_commit_from(path, h))
-                {
-                    copied_ok = false;
-                    break;
-                }
-            if (!copied_ok)
-            {
-                ok = false;
-                continue; // the tracking ref stays at the last good tip
-            }
-            write_file(track, tip);
+            for (const auto& id : missing_history(tip, have, load))
+                copy_commit(path, ".", id);
+            storage::replace(track, tip);
             if (old.empty())
                 lines.push_back(" * [new branch]      " + tip.substr(0, 7) +
                                 "     " + branch + " -> " + name + "/" + branch);

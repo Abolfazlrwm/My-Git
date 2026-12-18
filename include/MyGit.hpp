@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <functional>
+#include <filesystem>
 #include <optional>
 
 // a commit is one snapshot: its id, parent chain, message, timestamp
@@ -18,6 +19,7 @@ struct Commit
     std::string message;
     std::string timestamp;
     std::map<std::string, std::string> files;
+    std::string compute_id() const;
 };
 
 // commit-record parsing shared by this store and other repositories'
@@ -44,6 +46,8 @@ Commit parse_commit_record(std::istream &f, const std::string &hash,
 // and reads with the last-token-is-hash rule
 inline const std::string index_format_marker = "mygit-index 2";
 
+std::map<std::string, std::string> read_index_at(const std::filesystem::path &path);
+
 class MyGit
 {
 public:
@@ -63,6 +67,7 @@ public:
              const std::string &start = "");
     bool checkout(const std::string &target);
     bool status();
+    bool verify_store();
     // the diff is line-based over the snapshots each mode compares:
     //   no refs        -> unstaged: index vs working tree
     //                     staged:   last commit vs index
@@ -237,18 +242,15 @@ private:
     // when the remote is detached
     std::string remote_head_branch(const std::string &path);
     // walk a history from tip, stopping wherever the other store already
-    // holds the commit; returns tip-first, newest first
+    // holds the commit; returns parents before children
     std::vector<std::string> missing_history(
         const std::string &tip,
         const std::function<bool(const std::string &)> &have,
         const std::function<Commit(const std::string &)> &load);
     // read a commit record out of another repository's store
     Commit load_commit_at(const std::string &repo_root, const std::string &hash);
-    // copy one commit record and every object its tree references across
-    // stores: _to pushes this history into the remote, _from pulls the
-    // remote's history in. false when the record is missing at the source
-    bool copy_commit_to(const std::string &repo_root, const std::string &hash);
-    bool copy_commit_from(const std::string &repo_root, const std::string &hash);
+    void copy_commit(const std::string &source, const std::string &destination,
+                     const std::string &id);
 };
 
 #endif

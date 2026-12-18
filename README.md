@@ -38,6 +38,16 @@ the base, so the merge leaves conflict markers and reports an unmerged path.
 Committing before resolution is refused. [See the exact fixture](scripts/test.sh#L379-L405)
 or [review the rename and merge limits](#known-limitations).
 
+### Check a repository before backing it up
+
+Run `mygit verify-store` in the repository root while no other MyGit command
+is writing. It reads every loose file object and commit, including stash and
+unreachable records. It checks SHA-256 identities, both parents of merges,
+and each commit's file-object references. It exits nonzero on the first
+error and never modifies the store. A clean result does **not** verify the
+index, refs, working tree, or that a backup contains the intended branch.
+It is not a safety check for repositories from untrusted sources.
+
 ## Contents
 
 - [Build](#build)
